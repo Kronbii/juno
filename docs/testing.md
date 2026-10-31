@@ -11,6 +11,7 @@
    - **New-feature reconciliation** (`recheck_test.dart`): the cash flow forecast, money health, "for whom", the week so far and the assistant's lookups are checked against independent oracles.
    - **Sync:** three-device fuzz with outages, last-write-wins, paging and hardening. `recheck_sync_test.dart` covers the newer write paths: balance checks, assistant logging and Undo, and person tags.
    - **Edges** (`recheck_edges_test.dart`): stale drafts, leap days, month ends and year turns, an app with no accounts, corrupt local state, and 20,000 entries.
+   - **Phone installer** (`ios_refresh_test.dart`): `scripts/juno-ios-refresh` installs a new build even when the first try fails (phone locked) or the build was fetched by hand, and leaves the phone alone until the signature needs renewing.
    - **UI flows:** every screen at 320, 393 and 1440 px and at 160% text, in dark theme, in an empty app, with no accounts, and with a missing LBP rate. Every Plan tab and the entry sheet are covered too.
 4. **The date tests again under `TZ=Asia/Beirut` and `TZ=Pacific/Auckland`:** date maths only breaks where clocks change, and CI runs in UTC.
    - Lebanon moves its clocks at midnight.

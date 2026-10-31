@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew Juno on the iPhone whenever it is plugged in
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/juno-ios-refresh
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
