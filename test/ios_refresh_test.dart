@@ -39,7 +39,8 @@ final _now = _secondsAgo(Duration.zero);
 /// newest build is run [newest] (none when empty), and xtool fails its first
 /// [failures] installs, as it does while the phone is locked. Returns what the
 /// service told the user.
-List<String> _plugIn(Directory dir, {required String newest, int failures = 0}) {
+List<String> _plugIn(Directory dir,
+    {required String newest, int failures = 0, Map<String, String> devices = const {'PHONE': 'iPhone'}}) {
   final bin = Directory('${dir.path}/bin')..createSync();
   void stub(String name, String body) {
     File('${bin.path}/$name').writeAsStringSync('#!/usr/bin/env bash\n$body\n');
@@ -47,7 +48,8 @@ List<String> _plugIn(Directory dir, {required String newest, int failures = 0}) 
   }
 
   stub('timeout', r'shift; exec "$@"');
-  stub('idevice_id', 'echo PHONE');
+  stub('idevice_id', devices.keys.map((u) => 'echo $u').join('\n'));
+  stub('ideviceinfo', devices.entries.map((d) => '[ "\$2" = ${d.key} ] && echo ${d.value}').join('\n'));
   stub('gh', r'''
 case "$2" in
   list) echo "$NEWEST" ;;
@@ -121,5 +123,19 @@ void main() {
 
   test('nothing to install without a build', () {
     expect(_bash(_layout({}), 'install_reason'), '');
+  });
+
+  test('an iPad plugged in is left alone: the app goes to the iPhone', () {
+    // It used to take the first device idevice_id listed, so it tried to install on the iPad.
+    final dir = _layout({'Juno.ipa': 'x', 'run-id': '200\n', 'last-install': _now});
+    expect(_plugIn(dir, newest: '200', devices: {'IPAD': 'iPad'}), isEmpty);
+    expect(_read(dir, 'xtool-calls'), '');
+    expect(_bash(dir, 'pick_device', env: {'PATH': '${dir.path}/bin:${Platform.environment['PATH']}'}), '');
+  });
+
+  test('a devices file picks the devices by UDID, so the iPad can be added', () {
+    final dir = _layout({'Juno.ipa': 'x', 'run-id': '200\n', 'last-install': _now, 'devices': 'IPAD  # the iPad\n'});
+    expect(_plugIn(dir, newest: '200', devices: {'IPAD': 'iPad', 'PHONE': 'iPhone'}),
+        ['Phone connected, installing the new version…', 'Done. Juno is good for another 7 days.']);
   });
 }

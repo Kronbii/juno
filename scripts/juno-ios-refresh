@@ -14,6 +14,7 @@ INSTALLED="$DIR/installed-run-id" # GitHub run of the build on the phone
 LOG="$DIR/last.log"
 REPO="Kronbii/juno"
 BRANCH_FILE="$DIR/branch"  # which branch's builds to install; main unless set (see juno-ios-use)
+DEVICES="$DIR/devices"   # optional: the UDIDs to install on, one per line (see pick_device)
 REFRESH_AFTER=$((5 * 24 * 3600))
 RECHECK=$((15 * 60))   # while plugged in, look for a newer build this often
 ICON="$HOME/.local/share/icons/hicolor/128x128/apps/juno.png"
@@ -60,11 +61,28 @@ installed() {
   cp "$RUNID" "$INSTALLED" 2>/dev/null || rm -f "$INSTALLED"
 }
 
+# The device to install on. Without a devices file, the first connected iPhone: an iPad
+# (or anything else) plugged in is left alone, since picking the first device found used
+# to send the app to the iPad. With one, the first connected device it lists, by UDID
+# (idevice_id -l shows them; # starts a comment), which is how to add the iPad.
+pick_device() {
+  local u
+  for u in $(timeout 5 idevice_id -l 2>/dev/null); do
+    if [ -f "$DEVICES" ]; then
+      sed 's/#.*//; s/[[:space:]]//g' "$DEVICES" | grep -qxF "$u" && { echo "$u"; return 0; }
+    elif [ "$(timeout 5 ideviceinfo -u "$u" -k DeviceClass 2>/dev/null)" = iPhone ]; then
+      echo "$u"
+      return 0
+    fi
+  done
+  return 0
+}
+
 main() {
   mkdir -p "$DIR"
   local handled="" checked=0 udid reason   # handled: the device we already dealt with during this connection
   while true; do
-    udid=$(timeout 5 idevice_id -l 2>/dev/null | head -n1)
+    udid=$(pick_device)
     if [ -z "$udid" ]; then
       handled=""
     elif [ "$udid" = "$handled" ] && [ $(($(date +%s) - checked)) -ge "$RECHECK" ]; then
