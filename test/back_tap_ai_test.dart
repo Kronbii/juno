@@ -132,14 +132,14 @@ void main() {
       addTearDown(db.close);
       final local = await guessOnDevice(
         db,
-        note: 'coffee with rania',
+        note: 'coffee with sam',
         scope: Scope.personal,
         type: TxType.expense,
         categories: await cats(db),
       );
       expect(local!.category.name, 'Outings', reason: 'what keywords alone would say');
       respond = (_) => answer({'category': 'Dates', 'sure': true});
-      final g = await guess(db, 'coffee with rania', with_: await ai());
+      final g = await guess(db, 'coffee with sam', with_: await ai());
       expect(g!.category.name, 'Dates');
       expect(g.source, GuessSource.ai);
       expect(g.provisional, isFalse);
@@ -548,20 +548,20 @@ void main() {
     await h.go('/settings/back-tap');
     final field = find.byType(TextField).last;
     await tester.ensureVisible(field);
-    await tester.enterText(field, 'juno://add?amount=25&note=flowers%20for%20rania&scope=other');
+    await tester.enterText(field, 'juno://add?amount=25&note=flowers%20for%20sam&scope=other');
     await tester.tap(find.text('Run link'));
     await h.settle(8);
     final t = (await tester.runAsync(() => h.db.select(h.db.transactions).get()))!.single;
     expect(t.categoryId, seedId('cat:p:Other'));
     expect(t.scope, Scope.personal);
-    expect(t.note, 'flowers for rania');
+    expect(t.note, 'flowers for sam');
     expect(t.tagList, contains('quick'));
     expect(find.textContaining('Other · Personal'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await h.dispose();
   });
 
-  testWidgets('Back Tap sentence link: "25 flowers for rania" + Other → amount and note read, filed, saved', (
+  testWidgets('Back Tap sentence link: "25 flowers for sam" + Other → amount and note read, filed, saved', (
     tester,
   ) async {
     final h = await boot(
@@ -573,7 +573,7 @@ void main() {
     await h.go('/settings/back-tap');
     final field = find.byType(TextField).last;
     await tester.ensureVisible(field);
-    await tester.enterText(field, 'juno://add?scope=other&text=25%20flowers%20for%20rania');
+    await tester.enterText(field, 'juno://add?scope=other&text=25%20flowers%20for%20sam');
     await tester.tap(find.text('Run link'));
     await h.settle(8);
     final t = (await tester.runAsync(() => h.db.select(h.db.transactions).get()))!.single;
