@@ -1,9 +1,14 @@
 name: CI
 
+# Every push to any branch, and every pull request. scripts/check.sh runs the
+# same checks locally. The iPhone build (ios.yml) starts when this passes on main.
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -28,7 +33,8 @@ jobs:
       - name: Tests (unit, reconciliation, sync fuzz, widget)
         run: flutter test
       - name: Date tests where clocks change (Beirut, Auckland)
+        # The same list as DATED in scripts/check.sh: keep the two identical.
         run: |
           for tz in Asia/Beirut Pacific/Auckland; do
-            TZ=$tz flutter test test/recheck_test.dart test/recheck_edges_test.dart test/forecast_test.dart test/money_health_test.dart test/weekly_read_test.dart test/advisor_test.dart test/logic_test.dart test/money_fixes_test.dart test/entry_parser_test.dart
+            TZ=$tz flutter test test/recheck_test.dart test/recheck_edges_test.dart test/forecast_test.dart test/money_health_test.dart test/weekly_read_test.dart test/advisor_test.dart test/logic_test.dart test/money_fixes_test.dart test/entry_parser_test.dart test/reminders_test.dart test/intent_inbox_test.dart test/housekeeping_test.dart
           done
