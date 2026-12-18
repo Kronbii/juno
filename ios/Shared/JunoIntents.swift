@@ -105,13 +105,13 @@ struct CategoryQuery: EntityStringQuery {
     }
 }
 
+/// Personal or household: the only two scopes since December 2026.
 enum ScopeOption: String, AppEnum {
-    case personal, household, other
-    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "For")
+    case personal, household
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Personal or household")
     static var caseDisplayRepresentations: [ScopeOption: DisplayRepresentation] = [
         .personal: "Personal",
         .household: "Household",
-        .other: "Other",
     ]
 }
 
@@ -142,7 +142,7 @@ struct LogPurchaseIntent: AppIntent {
     @Parameter(title: "What was it", requestValueDialog: "What was it?")
     var note: String
 
-    @Parameter(title: "Who for", requestValueDialog: "Who for?")
+    @Parameter(title: "Personal or household", requestValueDialog: "Personal or household?")
     var scope: ScopeOption
 
     @Parameter(title: "Currency", default: .usd)
@@ -157,13 +157,15 @@ struct LogPurchaseIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        JunoInbox.append(JunoInbox.entry(
+        let entry = JunoInbox.entry(
             amount: amount, currency: currency.rawValue, category: nil,
-            scope: scope.rawValue, type: "expense", note: note, text: nil))
+            scope: scope.rawValue, type: "expense", note: note, text: nil)
+        JunoInbox.append(entry)
+        let sent = await JunoUpload.send(entry)
         let money = currency == .lbp
             ? "LBP \(Int(amount).formatted())"
             : amount.formatted(.currency(code: "USD"))
-        return .result(dialog: "Logged \(money) · \(note) · \(scope.rawValue.capitalized). Juno files it when you next open it.")
+        return .result(dialog: "Saved \(money) · \(note) · \(scope.rawValue.capitalized).\(JunoUpload.later(sent))")
     }
 }
 
@@ -183,7 +185,7 @@ struct LogExpenseIntent: AppIntent {
     @Parameter(title: "Category", requestValueDialog: "What for?")
     var category: CategoryEntity?
 
-    @Parameter(title: "For", requestValueDialog: "Who for?")
+    @Parameter(title: "Personal or household", requestValueDialog: "Personal or household?")
     var scope: ScopeOption?
 
     // Left without a category, Juno files the entry from this note.
@@ -209,15 +211,17 @@ struct LogExpenseIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         // A spending category's own scope says who it was for.
         let who = category.flatMap { $0.kind == "expense" ? $0.scope : nil } ?? scope?.rawValue
-        JunoInbox.append(JunoInbox.entry(
+        let entry = JunoInbox.entry(
             amount: amount, currency: currency.rawValue, category: category?.name,
-            scope: who, type: "expense", note: note, text: nil))
+            scope: who, type: "expense", note: note, text: nil)
+        JunoInbox.append(entry)
+        let sent = await JunoUpload.send(entry)
         let money = currency == .lbp
             ? "LBP \(Int(amount).formatted())"
             : amount.formatted(.currency(code: "USD"))
         let what = category.map { " · \($0.name)" } ?? ""
         let forWhom = who.map { " · \($0.capitalized)" } ?? ""
-        return .result(dialog: "Logged \(money)\(what)\(forWhom).")
+        return .result(dialog: "Saved \(money)\(what)\(forWhom).\(JunoUpload.later(sent))")
     }
 }
 
@@ -232,9 +236,16 @@ struct LogByTextIntent: AppIntent {
     var text: String
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        JunoInbox.append(JunoInbox.entry(
-            amount: nil, currency: nil, category: nil, scope: nil, type: nil, note: nil, text: text))
-        return .result(dialog: "Got it — “\(text)” is in Juno.")
+        let entry = JunoInbox.entry(
+            amount: nil, currency: nil, category: nil, scope: nil, type: nil, note: nil, text: text)
+        JunoInbox.append(entry)
+        // Without a number there is nothing to log yet: say so now rather
+        // than let it wait unseen. Juno lists it for you to finish.
+        guard text.rangeOfCharacter(from: .decimalDigits) != nil else {
+            return .result(dialog: "No amount in “\(text)”. Open Juno to finish it.")
+        }
+        let sent = await JunoUpload.send(entry)
+        return .result(dialog: "Saved “\(text)”.\(JunoUpload.later(sent))")
     }
 }
 
@@ -281,5 +292,68 @@ struct JunoShortcuts: AppShortcutsProvider {
             shortTitle: "Log by sentence",
             systemImageName: "text.bubble"
         )
+    }
+}
+
+// MARK: - Upload (server inbox)
+
+/// Sends an entry to Juno's server inbox (the `inbox` edge function), so the
+/// other devices get it on their next sync without this phone opening Juno.
+/// Juno writes `juno.upload` (a JSON string: url, anonKey, secret) into the
+/// App Group while it is signed in to sync (lib/core/sync/server_inbox.dart).
+/// Best effort: every failure is ignored. The entry is always in the local
+/// inbox too, and both copies carry the same id, so Juno never adds it twice.
+enum JunoUpload {
+    static let key = "juno.upload"
+
+    private struct Config: Decodable {
+        let url: String
+        let anonKey: String
+        let secret: String
+    }
+
+    /// True when the server took it: the entry reaches your other devices
+    /// within minutes, without opening Juno.
+    @discardableResult
+    static func send(_ item: [String: Any]) async -> Bool {
+        guard let raw = UserDefaults(suiteName: junoAppGroup)?.string(forKey: key),
+              let data = raw.data(using: .utf8),
+              let config = try? JSONDecoder().decode(Config.self, from: data),
+              !config.secret.isEmpty
+        else { return false }
+        var base = config.url
+        while base.hasSuffix("/") { base.removeLast() }
+        guard let endpoint = URL(string: base + "/functions/v1/inbox") else { return false }
+
+        // data(withJSONObject:) raises an Objective-C exception, which Swift
+        // can't catch, for anything that isn't valid JSON: check first.
+        let body: [String: Any] = ["items": [item]]
+        guard JSONSerialization.isValidJSONObject(body),
+              let payload = try? JSONSerialization.data(withJSONObject: body)
+        else { return false }
+
+        var request = URLRequest(url: endpoint, timeoutInterval: 6)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(config.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue(config.secret, forHTTPHeaderField: "x-juno-device")
+        request.httpBody = payload
+
+        // The resource timeout caps the whole exchange at 6 seconds.
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 6
+        configuration.timeoutIntervalForResource = 6
+        configuration.waitsForConnectivity = false
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        guard let result = try? await session.data(for: request),
+              let http = result.1 as? HTTPURLResponse
+        else { return false }
+        return http.statusCode == 200
+    }
+
+    /// What the dialog adds when the upload didn't go through.
+    static func later(_ sent: Bool) -> String {
+        sent ? "" : " It syncs when you next open Juno."
     }
 }

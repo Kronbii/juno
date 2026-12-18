@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:home_widget/home_widget.dart';
 import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/ledger.dart';
@@ -180,7 +180,7 @@ abstract final class IntentInbox {
   }
 
   /// Adds [items] not already in the ledger. Returns how many were added.
-  @visibleForTesting
+  /// Also used for items another device posted to the server inbox.
   static Future<int> importItems(AppDatabase db, List<InboxItem> items) async {
     final ledger = Ledger(db);
     final categories = await (db.select(db.categories)..where((c) => c.deletedAt.isNull())).get();
