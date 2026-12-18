@@ -106,8 +106,8 @@ class _BackTapScreenState extends ConsumerState<BackTapScreen> {
                     step(
                       3,
                       'Double-tap the back',
-                      'It asks how much, what it was (type or dictate, like “kalei coffee”) and who it was for: '
-                          'Personal, Household or Other. Juno stays closed.',
+                      'It asks how much, what it was (type or dictate, like “kalei coffee”) and whether it’s '
+                          'personal or household. Juno stays closed.',
                     ),
                     Text(
                       'The entry is kept on the phone and imported the next time you open Juno, which files it in '
@@ -136,7 +136,7 @@ class _BackTapScreenState extends ConsumerState<BackTapScreen> {
                     step(
                       4,
                       'Choose from List — who for',
-                      'Add a “List” with Personal, Household and Other, then “Choose from List”.',
+                      'Add a “List” with Personal and Household, then “Choose from List”.',
                     ),
                     step(5, 'URL Encode', 'Add “URL Encode” on the text from step 3, so spaces survive the link.'),
                     step(
