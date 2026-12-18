@@ -156,7 +156,7 @@ void main() {
 
     test('without any build, the user is told once per plug-in and nothing is installed', () {
       final dir = _layout({});
-      expect(_plugIn(dir, newest: ''), ['No app build found to install.']);
+      expect(_plugIn(dir), ['No app build found to install.']);
       expect(_read(dir, 'xtool-calls'), '');
     });
 
@@ -228,7 +228,7 @@ void main() {
 
     test('state files are replaced whole, with no temp files left behind', () {
       final dir = _layout({'run-id': '300\n', 'last-install': 'old'});
-      _bash(dir, 'now() { echo 1700000000; }; installed && write_state "\$WARNED" 2026-12-18');
+      _bash(dir, r'now() { echo 1700000000; }; installed && write_state "$WARNED" 2026-12-18');
       expect(_read(dir, 'last-install'), '1700000000');
       expect(_read(dir, 'installed-run-id'), '300');
       expect(_read(dir, 'last-warned'), '2026-12-18');
