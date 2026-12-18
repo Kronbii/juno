@@ -64,9 +64,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     }
     final current = ref.watch(txQueryProvider(TxQuery(from: from, to: to, scope: lens))).value;
     final previous = ref.watch(txQueryProvider(TxQuery(from: prevFrom, to: prevTo, scope: lens))).value;
-    final budgets = ref.watch(budgetsProvider).value ?? const <Budget>[];
+    // Under a lens, only that scope's budgets: one scope's spending can't
+    // judge an overall limit (it always looked "kept").
+    final budgets = [
+      for (final b in ref.watch(budgetsProvider).value ?? const <Budget>[])
+        if (lens == null || b.scope == lens) b,
+    ];
     final contribs = ref.watch(_contribProvider((from, to))).value ?? const <GoalContribution>[];
-    final names = {for (final k in ref.watch(categoryMapProvider).values) k.id: k.name};
+    final names = ref.watch(categoryLabelsProvider);
 
     final label = yearly ? '${m.year}' : Day.monthYear(m);
     final prevName = yearly ? '${m.year - 1}' : Day.month(DateTime(m.year, m.month - 1));
@@ -141,8 +146,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                           ),
                           stat('Personal', Money.whole(review.now.byScope[Scope.personal]!)),
                           stat('Household', Money.whole(review.now.byScope[Scope.household]!)),
-                          if (review.now.byScope[Scope.other]! > 0)
-                            stat('Other', Money.whole(review.now.byScope[Scope.other]!)),
                         ],
                       ),
                     ],

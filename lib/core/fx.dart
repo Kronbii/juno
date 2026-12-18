@@ -121,6 +121,12 @@ abstract final class EntryTags {
       .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
       .join(' ');
 
+  /// Tags Juno adds for its own bookkeeping (where an entry came from).
+  /// They're never shown, suggested or offered as a filter.
+  static const internal = {'quick', 'balance-check'};
+
+  static bool isInternal(String tag) => internal.contains(tag);
+
   /// How a stored tag reads on screen: `#trip`, or `for Mom` for a person.
   static String label(String tag) => isPerson(tag) ? 'for ${personName(tag)}' : '#$tag';
 

@@ -152,17 +152,17 @@ void main() {
             scope: Scope.personal,
             amountCents: 1000,
             accountId: seedId('acct:cash'),
-            categoryId: Value(seedId('cat:Coffee')),
+            categoryId: Value(seedId('cat:p:Dates')),
             frequency: Frequency.monthly,
             anchorDate: Day.today(),
             nextDue: Day.today(),
           ),
         );
-        await l.upsertBudget(BudgetsCompanion.insert(categoryId: Value(seedId('cat:Coffee')), limitCents: 5000));
+        await l.upsertBudget(BudgetsCompanion.insert(categoryId: Value(seedId('cat:p:Dates')), limitCents: 5000));
         await (db.update(db.accounts)..where((a) => a.id.equals(seedId('acct:cash')))).write(
           const AccountsCompanion(archived: Value(true)),
         );
-        await (db.update(db.categories)..where((c) => c.id.equals(seedId('cat:Coffee')))).write(
+        await (db.update(db.categories)..where((c) => c.id.equals(seedId('cat:p:Dates')))).write(
           const CategoriesCompanion(archived: Value(true)),
         );
       },
@@ -178,6 +178,12 @@ void main() {
     unawaitedFuture(editBudget(h.ctx, budget: budget));
     await h.settle();
     expect(tester.takeException(), isNull, reason: 'budget editor with archived category');
+    rootNavigatorKey.currentState!.pop();
+    await h.settle();
+    // One whose category is gone altogether (merged away on another device).
+    unawaitedFuture(editBudget(h.ctx, budget: budget.copyWith(categoryId: const Value('gone'))));
+    await h.settle();
+    expect(tester.takeException(), isNull, reason: 'budget editor with a missing category');
     await h.dispose();
   });
 
@@ -200,14 +206,37 @@ void main() {
     final h = await boot(tester, demo: false);
     unawaitedFuture(showEntrySheet(h.ctx));
     await h.settle();
+    // The quick line, type, tags and people sit under "More".
+    await tester.ensureVisible(find.textContaining('More:'));
+    await tester.tap(find.textContaining('More:'));
+    await h.settle(1);
     await tester.enterText(find.byType(TextField).first, '12 coffee kalei');
     await h.settle(1);
     await tester.tap(find.textContaining(r'Log $12.00').first);
     await h.settle();
     final t = (await tester.runAsync(() => h.ledger.transactions(const TxQuery())))!.single;
     expect(t.amountCents, 1200);
-    expect(t.categoryId, seedId('cat:Coffee'));
-    expect(t.note, 'Kalei');
+    expect(t.categoryId, seedId('cat:p:Outings'));
+    expect(t.scope, Scope.personal);
+    expect(t.note, 'Coffee Kalei');
+    await h.dispose();
+  });
+
+  testWidgets('quick text "600 rent" is household: the category brings its scope', (tester) async {
+    final h = await boot(tester, demo: false);
+    unawaitedFuture(showEntrySheet(h.ctx));
+    await h.settle();
+    // The quick line, type, tags and people sit under "More".
+    await tester.ensureVisible(find.textContaining('More:'));
+    await tester.tap(find.textContaining('More:'));
+    await h.settle(1);
+    await tester.enterText(find.byType(TextField).first, '600 rent');
+    await h.settle(1);
+    await tester.tap(find.textContaining(r'Log $600.00').first);
+    await h.settle();
+    final t = (await tester.runAsync(() => h.ledger.transactions(const TxQuery())))!.single;
+    expect(t.categoryId, seedId('cat:h:Rent'));
+    expect(t.scope, Scope.household);
     await h.dispose();
   });
 
@@ -394,6 +423,10 @@ void main() {
       ),
     );
     await h.settle();
+    final moreButton = find.textContaining('More:');
+    await tester.ensureVisible(moreButton);
+    await tester.tap(moreButton);
+    await h.settle(1);
     final person = find.text('Person');
     await tester.ensureVisible(person);
     await tester.tap(person);

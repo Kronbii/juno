@@ -25,12 +25,16 @@ class TxRow extends ConsumerWidget {
     final cat = ref.watch(categoryMapProvider)[tx.categoryId];
     final accounts = ref.watch(accountMapProvider);
     final account = accounts[tx.accountId];
+    // Your first account is where nearly everything goes: naming it on every
+    // row is noise. Others are named.
+    final primary = ref.watch(accountsProvider).value?.firstOrNull?.id;
+    final lens = ref.watch(scopeFilterProvider);
     final ledger = ref.read(ledgerProvider);
 
     final isTransfer = tx.type == TxType.transfer;
     // Filed by an AI that was guessing: a "?" until you edit the entry.
     final unsure = cat != null && ref.watch(unsureFilingsProvider).value?[tx.id] == cat.id;
-    final catName = cat == null ? 'Uncategorised' : '${cat.name}${unsure ? '?' : ''}';
+    final catName = cat == null ? 'No category' : '${cat.name}${unsure ? '?' : ''}';
     final title = tx.note.isNotEmpty
         ? tx.note
         : tx.merchant.isNotEmpty
@@ -42,8 +46,12 @@ class TxRow extends ConsumerWidget {
       if (showDate) Day.relative(tx.occurredOn),
       if (isTransfer) '${account?.name ?? '?'} → ${accounts[tx.toAccountId]?.name ?? '?'}',
       if (!isTransfer && (tx.note.isNotEmpty || tx.merchant.isNotEmpty)) catName,
-      if (!isTransfer) account?.name,
-      for (final t in tx.tagList) EntryTags.label(t),
+      // Whose it is, in words (not only a coloured dot); under a lens every
+      // row is that scope's, and income is no one scope's.
+      if (tx.type == TxType.expense && lens == null) tx.scope.label,
+      if (!isTransfer && tx.accountId != primary) account?.name,
+      for (final t in tx.tagList)
+        if (!EntryTags.isInternal(t)) EntryTags.label(t),
       if (tx.splitGroup != null) 'split',
     ].whereType<String>().join(' · ');
 
@@ -141,9 +149,9 @@ class TxRow extends ConsumerWidget {
                 const SizedBox(height: 3),
                 Row(
                   children: [
-                    if (!isTransfer) ...[
-                      JDot(tx.scope.color(c), size: 6),
-                      const SizedBox(width: 6),
+                    if (tx.type == TxType.expense) ...[
+                      Icon(tx.scope.icon, size: 12, color: tx.scope.color(c)),
+                      const SizedBox(width: 5),
                     ],
                     Expanded(
                       child: Text(

@@ -1,31 +1,59 @@
 name: iOS build
 
-# An unsigned release build of the iPhone app, on every push that changes the
-# app. Signing and installing happen on Linux with xtool: the
-# juno-ios-refresh user service picks up the newest build when the phone is
-# plugged in.
+# An unsigned release build of the iPhone app (artifact Juno-ipa). It is made
+# only after CI has passed on a push to main, from the commit CI tested, or by
+# hand for any branch (Actions → iOS build → Run workflow; the branch needs
+# this file). Signing and installing happen on Linux: the juno-ios-refresh user
+# service (scripts/juno-ios-refresh) looks up the newest successful run of
+# ios.yml for its branch and installs Juno-ipa with xtool when the phone is
+# plugged in. Runs started by workflow_run are listed under the default branch,
+# main, so it finds them. Keep this file's name and the artifact name.
 on:
-  workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths:
-      - 'lib/**'
-      - 'ios/**'
-      - 'assets/**'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-      - '.github/workflows/ios.yml'
+  workflow_dispatch:
 
-concurrency:
-  group: ios-build
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
   build:
+    # After CI: only when it passed, on a push (never a pull request: a fork's
+    # branch can be called main too) to this repository.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    # Per job, so a skipped run (CI failed) never cancels a build in progress.
+    concurrency:
+      group: ios-build-${{ github.ref_name }}
+      cancel-in-progress: true
     runs-on: macos-15
     timeout-minutes: 40
     steps:
+      - name: Sync secrets are set
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          missing=""
+          [ -n "$SUPABASE_URL" ] || missing="$missing SUPABASE_URL"
+          [ -n "$SUPABASE_ANON_KEY" ] || missing="$missing SUPABASE_ANON_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error title=Sync secrets missing::These repository secrets are empty:$missing. Set them in Settings → Secrets and variables → Actions. Without them the app would be built with sync switched off."
+            exit 1
+          fi
       - uses: actions/checkout@v4
+        with:
+          # After CI, the commit it tested, not whatever main points at by now.
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Commit
+        id: commit
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.38.3
@@ -38,7 +66,12 @@ jobs:
         run: |
           jq -n '{SUPABASE_URL: env.SUPABASE_URL, SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY}' > supabase.json
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign --dart-define-from-file=supabase.json
+      - name: Build
+        run: >-
+          flutter build ios --release --no-codesign
+          --dart-define-from-file=supabase.json
+          --dart-define=GIT_SHA=${{ steps.commit.outputs.sha }}
+          --build-number=${{ github.run_number }}
       - name: Package
         run: |
           mkdir Payload
@@ -48,4 +81,4 @@ jobs:
         with:
           name: Juno-ipa
           path: Juno.ipa
-          retention-days: 7
+          retention-days: 90

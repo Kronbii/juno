@@ -8,6 +8,7 @@ import 'package:juno/core/money.dart';
 import 'package:juno/features/import/csv_import.dart';
 import 'package:juno/features/insights/analytics.dart';
 import 'package:juno/features/plan/recurrence.dart';
+import 'support/starter_keys.dart';
 
 AppDatabase _db() => AppDatabase.memory(NativeDatabase.memory());
 
@@ -119,7 +120,7 @@ Date,Description,Amount,Balance
 
     test('suggests categories from history, then keywords', () {
       final cats = [
-        _cat('Coffee', CategoryKind.expense),
+        _cat('Outings', CategoryKind.expense),
         _cat('Subscriptions', CategoryKind.expense),
         _cat('Groceries', CategoryKind.expense),
         _cat('Salary', CategoryKind.income),
@@ -261,7 +262,7 @@ Date,Description,Amount,Balance
 }
 
 Category _cat(String name, CategoryKind kind) => Category(
-  id: seedId('cat:$name'),
+  id: seedId('cat:${starterKey(name)}'),
   createdAt: DateTime.utc(2026),
   updatedAt: DateTime.utc(2026),
   dirty: false,
@@ -269,7 +270,7 @@ Category _cat(String name, CategoryKind kind) => Category(
   icon: 'dots',
   colorIndex: 0,
   kind: kind,
-  defaultScope: Scope.personal,
+  scope: Scope.personal,
   sort: 0,
   archived: false,
 );

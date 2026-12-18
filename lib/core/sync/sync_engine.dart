@@ -1,15 +1,22 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:clock/clock.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:juno/core/ai/assist.dart';
 import 'package:juno/core/attachments/attachment_store.dart';
+import 'package:juno/core/db/category_restructure.dart';
 import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/ledger.dart';
 import 'package:juno/core/db/seed.dart';
+import 'package:juno/core/dev_guard.dart';
+import 'package:juno/core/ios/intent_inbox.dart';
 import 'package:juno/core/money.dart';
 import 'package:juno/core/providers.dart';
+import 'package:juno/core/sync/server_inbox.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Supabase project, passed at build time:
@@ -168,13 +175,27 @@ class SyncCore {
 
   static const _batch = 500;
 
+  /// How long one request may take. A request left hanging (a laptop that
+  /// slept mid-sync, a Wi-Fi switch) used to keep the engine "syncing" until
+  /// the app was restarted; now it fails, and the next run retries it.
+  static Duration callTimeout = const Duration(seconds: 30);
+
+  /// The first thing that went wrong this run, for the status line.
+  Object? firstError;
+
+  void _failed(Object e) {
+    failures++;
+    firstError ??= e;
+  }
+
   TableInfo<Table, dynamic> _table(String name) => db.allTables.firstWhere((t) => t.actualTableName == name);
 
   /// Rows (or whole tables) that failed this run. They stay dirty or keep
   /// their cursor, so the next run retries them; everything else proceeds.
   int failures = 0;
 
-  /// Rows this run repaired locally (phantom bills, healed splits).
+  /// Rows this run repaired locally (phantom bills, healed splits, entries
+  /// put back in a category of their own scope).
   int repaired = 0;
 
   /// How far each pull re-reads behind its cursor. server_updated_at is the
@@ -197,25 +218,31 @@ class SyncCore {
     for (final t in tables) {
       try {
         await push(t, uid);
-      } on Object {
-        failures++;
+      } on Object catch (e) {
+        _failed(e);
       }
     }
     for (final t in tables) {
       try {
         await pull(t);
-      } on Object {
-        failures++;
+      } on Object catch (e) {
+        _failed(e);
       }
     }
     // Repairs made while pulling (phantom bills withdrawn, splits healed)
     // go out now, so the other device doesn't pull the broken copy first.
     await healSplits();
-    if (repaired > 0) {
+    // An older app version can still file a personal entry in Rent.
+    final conformed = await conformCategories(db);
+    repaired += conformed;
+    for (final t in [
+      if (repaired > 0) 'transactions',
+      if (conformed > 0) ...['recurring_rules', 'budgets'],
+    ]) {
       try {
-        await push('transactions', uid);
-      } on Object {
-        failures++;
+        await push(t, uid);
+      } on Object catch (e) {
+        _failed(e);
       }
     }
   }
@@ -313,13 +340,17 @@ class SyncCore {
           for (final r in batch)
             if (auto(r)) toRemote(r),
         ];
-        if (plain.isNotEmpty) await remote.upsert(name, plain);
-        if (posted.isNotEmpty) await remote.upsert(name, posted, keepExisting: true);
+        if (plain.isNotEmpty) await remote.upsert(name, plain).timeout(callTimeout);
+        if (posted.isNotEmpty) await remote.upsert(name, posted, keepExisting: true).timeout(callTimeout);
       }
 
       var sent = rows;
       try {
         await send(rows);
+      } on TimeoutException {
+        // The server isn't answering: retrying 500 rows one by one would
+        // only wait 500 times. The table is retried next run.
+        rethrow;
       } on Object {
         // Find the bad row(s): retry one by one, keep going with the rest.
         sent = [];
@@ -327,9 +358,11 @@ class SyncCore {
           try {
             await send([r]);
             sent.add(r);
-          } on Object {
+          } on TimeoutException {
+            rethrow;
+          } on Object catch (e) {
             failed.add(r.data['id'] as String);
-            failures++;
+            _failed(e);
           }
         }
       }
@@ -358,14 +391,14 @@ class SyncCore {
       cursor = SyncCursor(back.toIso8601String(), '');
     }
     while (true) {
-      final rows = await remote.changedSince(name, cursor, _batch);
+      final rows = await remote.changedSince(name, cursor, _batch).timeout(callTimeout);
       if (rows.isEmpty) return;
       await db.transaction(() async {
         for (final r in rows) {
           try {
             await mergeRow(name, cols, r);
-          } on Object {
-            failures++;
+          } on Object catch (e) {
+            _failed(e);
           }
         }
         if (name == 'recurring_rules') {
@@ -393,7 +426,7 @@ class SyncCore {
     final placeholders = List.filled(names.length + 1, '?').join(', ');
     final updates = [
       for (final k in names)
-        if (k != 'id') '$k = excluded.$k',
+        if (k != 'id') _mergeColumn(name, k),
       'dirty = 0',
     ].join(', ');
     await db.customStatement(
@@ -403,6 +436,22 @@ class SyncCore {
       [...values, 0],
     );
   }
+
+  /// How an incoming row's column replaces the local one. Two columns are
+  /// this device's own bookkeeping and only move forward:
+  /// - a bill's `next_due` moves on as this device posts it, without an edit
+  ///   (so another device's copy carries an older date). Pulls re-read the
+  ///   newest rows every run, and taking the server's date put the bill back
+  ///   on a day already posted: Home showed it as due weeks ago. It changes
+  ///   only with a real edit, which is newer.
+  /// - an attachment's `uploaded`, which only goes from false to true.
+  static String _mergeColumn(String table, String column) => switch ((table, column)) {
+    ('recurring_rules', 'next_due') =>
+      'next_due = CASE WHEN julianday(excluded.updated_at) > julianday(recurring_rules.updated_at) '
+          'THEN excluded.next_due ELSE recurring_rules.next_due END',
+    ('attachments', 'uploaded') => 'uploaded = MAX(attachments.uploaded, excluded.uploaded)',
+    _ => '$column = excluded.$column',
+  };
 
   static Object? _toRemote(GeneratedColumn<Object>? col, Object? v) {
     if (v == null || col == null) return v;
@@ -425,8 +474,29 @@ class SyncCore {
   }
 }
 
+/// What a failed sync says on screen: the reason in plain words, never a
+/// raw exception (and never a count of tables dressed up as entries).
+String describeSyncError(Object? e, int failures) {
+  final text = '$e';
+  if (e is TimeoutException ||
+      e is SocketException ||
+      text.contains('SocketException') ||
+      text.contains('ClientException') ||
+      text.contains('Failed host lookup') ||
+      text.contains('Connection')) {
+    return 'Couldn’t reach the sync server. Juno tries again on its own.';
+  }
+  if (e is AuthException || text.contains('JWT') || text.contains('401')) {
+    return 'Your sign-in expired. Sign in again in Settings → Cloud sync.';
+  }
+  return 'Some changes couldn’t sync ($failures). Juno tries again on its own.';
+}
+
 class SyncEngine extends Notifier<SyncStatus> {
-  static bool get configured => _url.isNotEmpty && _anonKey.isNotEmpty;
+  /// Sync is set up in this build. Debug builds never sync unless asked
+  /// (`--dart-define=JUNO_DEV_SYNC=true`): a `flutter run` must not touch the
+  /// real account (see dev_guard.dart).
+  static bool get configured => _url.isNotEmpty && _anonKey.isNotEmpty && syncAllowed;
 
   static Future<void> initialize() async {
     if (!configured) return;
@@ -437,6 +507,15 @@ class SyncEngine extends Notifier<SyncStatus> {
   bool _running = false;
   bool _again = false;
   StreamSubscription<AuthState>? _authSub;
+
+  /// When this device last finished a sync with nothing left over. Kept
+  /// across launches, so "last synced" means something after a restart.
+  static const lastSuccessKey = 'sync.lastSuccess';
+
+  DateTime? _storedLastSuccess() {
+    final v = ref.read(prefsProvider).getString(lastSuccessKey);
+    return v == null ? null : DateTime.tryParse(v)?.toLocal();
+  }
 
   GoTrueClient get _auth => Supabase.instance.client.auth;
 
@@ -457,7 +536,9 @@ class SyncEngine extends Notifier<SyncStatus> {
       }
     });
     final user = _auth.currentUser;
-    return user == null ? const SyncStatus(SyncPhase.signedOut) : SyncStatus(SyncPhase.idle, email: user.email);
+    return user == null
+        ? const SyncStatus(SyncPhase.signedOut)
+        : SyncStatus(SyncPhase.idle, email: user.email, lastSynced: _storedLastSuccess());
   }
 
   /// Called after local writes; batches bursts into one push.
@@ -467,6 +548,18 @@ class SyncEngine extends Notifier<SyncStatus> {
     _debounce = Timer(const Duration(seconds: 2), syncNow);
   }
 
+  /// The app is going to the background: push now instead of after the
+  /// debounce. An entry saved just before closing the app used to wait on
+  /// the phone until it was next opened, because iOS suspends the timer.
+  Future<void> flush() {
+    _debounce?.cancel();
+    _debounce = null;
+    return syncNow();
+  }
+
+  /// A whole run may take this long before it's abandoned and retried.
+  static const runTimeout = Duration(minutes: 3);
+
   Future<void> syncNow() async {
     if (!configured || _auth.currentUser == null) return;
     if (_running) {
@@ -475,30 +568,88 @@ class SyncEngine extends Notifier<SyncStatus> {
     }
     _running = true;
     var failures = 0;
+    Object? firstError;
     state = state.copyWith(phase: SyncPhase.syncing);
     try {
+      // A merge can ask for one more round (entries moved to the category
+      // they were merged into); never more than a few.
+      var rounds = 0;
       do {
         _again = false;
         final db = ref.read(databaseProvider);
         final core = SyncCore(db, SupabaseRemote());
-        await core.run();
-        await AttachmentStore(Ledger(db)).sync(Supabase.instance.client);
+        await core.run().timeout(runTimeout);
+        // Back Tap entries the phone posted straight to the server.
+        if (await _drainServerInbox(db) > 0) _again = true;
+        await AttachmentStore(Ledger(db)).sync(Supabase.instance.client).timeout(runTimeout);
         failures = core.failures;
+        firstError = core.firstError;
         if (await Ledger(db).remapMergedCategories() > 0) _again = true;
-      } while (_again);
-      state = failures == 0
-          ? state.copyWith(phase: SyncPhase.idle, lastSynced: clock.now())
-          : state.copyWith(
-              phase: SyncPhase.error,
-              lastSynced: clock.now(),
-              message: '$failures item${failures == 1 ? '' : 's'} couldn’t sync; retrying next time.',
-            );
+      } while (_again && ++rounds < 3);
+      if (failures == 0) {
+        await _shareUploadSecret();
+        final now = clock.now();
+        await ref.read(prefsProvider).setString(lastSuccessKey, now.toUtc().toIso8601String());
+        state = state.copyWith(phase: SyncPhase.idle, lastSynced: now);
+      } else {
+        state = state.copyWith(phase: SyncPhase.error, message: describeSyncError(firstError, failures));
+      }
     } on AccountMismatch catch (e) {
       state = state.copyWith(phase: SyncPhase.error, message: e.toString());
     } on Object catch (e) {
-      state = state.copyWith(phase: SyncPhase.error, message: e.toString());
+      state = state.copyWith(phase: SyncPhase.error, message: describeSyncError(e, 1));
     } finally {
       _running = false;
+    }
+  }
+
+  /// Imports entries posted to the server inbox (by the phone's Back Tap
+  /// while Juno was closed). Ones that can't become entries are kept here
+  /// for you to finish, and taken off the server. Before the server side is
+  /// deployed this quietly does nothing. Returns how many were added.
+  Future<int> _drainServerInbox(AppDatabase db) async {
+    try {
+      final remote = SupabaseServerInboxRemote(Supabase.instance.client);
+      final unfinished = <InboxItem>[];
+      final added = await drainServerInbox(
+        db: db,
+        remote: remote,
+        onUnfiled: unfinished.addAll,
+      ).timeout(runTimeout);
+      if (unfinished.isNotEmpty) {
+        await IntentInbox.keepUnfinished(db, unfinished);
+        await remote.delete([for (final i in unfinished) i.id]).timeout(SyncCore.callTimeout);
+      }
+      return added;
+    } on Object {
+      return 0;
+    }
+  }
+
+  bool _uploadShared = false;
+
+  /// On the iPhone, gives Back Tap a secret of its own to post entries to
+  /// the server inbox, so they reach the laptop without opening Juno. Once
+  /// a launch; a failure (server side not deployed yet) is retried next
+  /// launch and Back Tap keeps waiting for Juno to open, as before.
+  Future<void> _shareUploadSecret() async {
+    if (_uploadShared || !IntentInbox.supported) return;
+    try {
+      final prefs = ref.read(prefsProvider);
+      await DeviceUploadSecret.ensureRegistered(
+        SupabaseServerInboxRemote(Supabase.instance.client),
+        prefs,
+        label: 'iPhone',
+      ).timeout(SyncCore.callTimeout);
+      final secret = await DeviceUploadSecret.secret(prefs);
+      await HomeWidget.setAppGroupId(IntentInbox.appGroup);
+      await HomeWidget.saveWidgetData<String>(
+        uploadConfigKey,
+        jsonEncode(uploadConfig(url: _url, anonKey: _anonKey, secret: secret)),
+      );
+      _uploadShared = true;
+    } on Object {
+      // Next launch.
     }
   }
 
@@ -559,7 +710,20 @@ class SyncEngine extends Notifier<SyncStatus> {
     }
   }
 
-  Future<void> signOut() => _auth.signOut();
+  Future<void> signOut() async {
+    // Back Tap stops posting to this account.
+    if (IntentInbox.supported) {
+      try {
+        await HomeWidget.setAppGroupId(IntentInbox.appGroup);
+        await HomeWidget.saveWidgetData<String>(uploadConfigKey, null);
+        await DeviceUploadSecret.forget(ref.read(prefsProvider));
+      } on Object {
+        // Signing out matters more.
+      }
+    }
+    _uploadShared = false;
+    await _auth.signOut();
+  }
 }
 
 final syncEngineProvider = NotifierProvider<SyncEngine, SyncStatus>(SyncEngine.new);

@@ -3,6 +3,7 @@ import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/ledger.dart';
 import 'package:juno/core/fx.dart';
 import 'package:juno/core/money.dart';
+import 'package:juno/core/providers.dart' show categoryLabels;
 import 'package:juno/features/insights/analytics.dart';
 import 'package:juno/features/plan/recurrence.dart';
 import 'package:juno/features/smart/advisor.dart';
@@ -97,7 +98,7 @@ class AssistantTools {
   static const _to = {'type': 'string', 'description': 'Last day, YYYY-MM-DD. Default: today.'};
   static const _scope = {
     'type': 'string',
-    'enum': ['personal', 'household', 'other'],
+    'enum': ['personal', 'household'],
     'description': 'Only one scope: personal, household or other. Omit for all.',
   };
 
@@ -274,12 +275,12 @@ class AssistantTools {
       'savings_rate': s.savingsRate == null ? null : (s.savingsRate! * 100).round(),
       if (scope == null) 'personal_spent': _usd(s.byScope[Scope.personal]!),
       if (scope == null) 'household_spent': _usd(s.byScope[Scope.household]!),
-      if (scope == null && s.byScope[Scope.other]! > 0) 'other_spent': _usd(s.byScope[Scope.other]!),
       'entries': s.count,
       'top_categories': [
         for (final e in s.rankedCategories.take(8))
           {
             'name': cats[e.key]?.name ?? 'Uncategorised',
+            if (cats[e.key]?.kind == CategoryKind.expense) 'scope': cats[e.key]!.scope.name,
             'spent': _usd(e.value),
             'share_pct': s.expense == 0 ? 0 : (e.value * 100 / s.expense).round(),
           },
@@ -304,7 +305,8 @@ class AssistantTools {
     }
     final months = byMonth.keys.toList()..sort();
     return {
-      'categories': [for (final id in ids) cats[id]!.name],
+      // A name both scopes have says which ("Groceries · Household").
+      'categories': [for (final id in ids) categoryLabels(cats.values)[id] ?? cats[id]!.name],
       'from': from,
       'to': to,
       'spent': _usd(total),
@@ -550,10 +552,16 @@ extension on AssistantTools {
     if (catName != null && catName.isNotEmpty) {
       final ids = await _matchCategories(catName);
       final cats = await _categories();
-      category = ids.map((id) => cats[id]!).where((k) => k.kind == kind && !k.archived).firstOrNull;
+      final asked = AssistantTools._scopeOf(a);
+      final fits = ids.map((id) => cats[id]!).where((k) => k.kind == kind && !k.archived);
+      // Two scopes can each have a "Subscriptions": take the asked scope's.
+      category = fits.where((k) => kind == CategoryKind.income || k.scope == asked).firstOrNull ?? fits.firstOrNull;
     }
     final day = _day(a, 'date', Day.of(_clock()));
-    final scope = AssistantTools._scopeOf(a) ?? category?.defaultScope ?? Scope.personal;
+    // Spending is in its category's scope.
+    final scope = category?.kind == CategoryKind.expense
+        ? category!.scope
+        : AssistantTools._scopeOf(a) ?? Scope.personal;
     final draft = EntryDraft(
       type: type,
       amountCents: (amount * 100).round(),

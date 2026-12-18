@@ -340,7 +340,7 @@ class ScopeStackBars extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ChartLegend(items: [for (final s in Scope.values) (s.label, s.color(c))]),
+        ChartLegend(items: [for (final s in userScopes) (s.label, s.color(c))]),
         const SizedBox(height: JSpace.lg),
         SizedBox(
           height: 180,
@@ -355,8 +355,7 @@ class ScopeStackBars extends StatelessWidget {
                 final p = points[g];
                 return [
                   Day.monthShort(p.month),
-                  for (final s in Scope.values)
-                    if (s != Scope.other || p.byScope[s]! > 0) '${s.label} ${Money.whole(p.byScope[s]!)}',
+                  for (final s in userScopes) '${s.label} ${Money.whole(p.byScope[s]!)}',
                 ].join('\n');
               }),
               barGroups: [
@@ -364,7 +363,7 @@ class ScopeStackBars extends StatelessWidget {
                   () {
                     final items = <BarChartRodStackItem>[];
                     var y = 0.0;
-                    for (final s in Scope.values) {
+                    for (final s in userScopes) {
                       final v = points[i].byScope[s]!.toDouble();
                       if (v <= 0) continue;
                       if (items.isNotEmpty) y += gap;

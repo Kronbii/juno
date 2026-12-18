@@ -112,7 +112,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
       ),
       _ => JCard(
         title: 'Signed in',
-        trailing: const SyncBadge(compact: true),
+        trailing: const SyncBadge(compact: true, tappable: false),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:clock/clock.dart' as clk;
 import 'package:http/http.dart' as http;
@@ -190,9 +192,44 @@ class AiAssist {
   String get _spentKey => 'ai.spent.$_month';
   String get _callsKey => 'ai.used.$_month';
 
-  // The relay's own figures, mirrored from each reply's headers.
-  String get _cloudSpentKey => 'ai.cloud.spent.$_month';
+  // The relay's own figures, mirrored from each reply's headers. Its month
+  // is UTC; mirroring under the local month let a cap reply in the first
+  // hours of a Beirut month stick to the new one.
+  String get _cloudSpentKey {
+    final n = _clock().toUtc();
+    return 'ai.cloud.spent.${n.year}-${n.month.toString().padLeft(2, '0')}';
+  }
+
+  /// Why the last AI request failed ("insufficient_quota · HTTP 502",
+  /// "offline"…), cleared by the next one that works. Shown in Settings →
+  /// AI, so a failing AI isn't just a silent "no answer".
+  static const lastErrorPref = 'ai.lastError';
+  String? get lastError => prefs.getString(lastErrorPref);
+
+  Future<void> _noteError(String reason) =>
+      prefs.setString(lastErrorPref, '$reason · ${_clock().toIso8601String().substring(0, 16).replaceFirst('T', ' ')}');
+
+  Future<void> _noteOk() async {
+    if (prefs.containsKey(lastErrorPref)) await prefs.remove(lastErrorPref);
+  }
+
+  /// The provider's or relay's reason from an error reply body.
+  static String errorReason(http.Response res) {
+    var reason = 'HTTP ${res.statusCode}';
+    try {
+      final j = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+      final e = j is Map ? j['error'] : null;
+      final code = e is Map ? (e['code'] ?? e['type']) : (e is String ? e : null);
+      final status = e is Map ? e['status'] : null;
+      if (code != null) reason = '$code · HTTP ${res.statusCode}${status != null ? ' (provider $status)' : ''}';
+    } on Object {
+      // Not JSON: the status alone.
+    }
+    return reason;
+  }
+
   static const _cloudCapKey = 'ai.cloud.cap';
+  static const _cloudPausedKey = 'ai.cloud.pausedUntil';
   static const _cloudModelKey = 'ai.cloud.model';
 
   /// Spent this month, in millionths of a dollar.
@@ -267,7 +304,11 @@ class AiAssist {
           utf8.decode(res.bodyBytes, allowMalformed: true).contains('reasoning_effort')) {
         res = await send(effort: false);
       }
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) {
+        await _noteError(errorReason(res));
+        return null;
+      }
+      await _noteOk();
       final body = _decode(res);
       final usage = body['usage'] as Map<String, dynamic>?;
       final details = usage?['prompt_tokens_details'] as Map<String, dynamic>?;
@@ -279,9 +320,13 @@ class AiAssist {
         ),
       );
       return _reply(body);
-    } on Object {
-      // A timeout may still be billed: count the input and the most output.
-      await _charge(costMicros(_estimateTokens(messages, tools), maxOutput));
+    } on Object catch (e) {
+      // A request that failed on the way back (a timeout, a dropped
+      // connection) may still be billed: count the input and the most
+      // output. Only a lookup that never left the device is free.
+      final neverSent = e is SocketException && e.message.contains('Failed host lookup');
+      if (!neverSent) await _charge(costMicros(_estimateTokens(messages, tools), maxOutput));
+      await _noteError(neverSent ? 'offline' : (e is TimeoutException ? 'timed out' : 'request failed'));
       return null;
     }
   }
@@ -294,7 +339,11 @@ class AiAssist {
     int maxOutput,
     Map<String, dynamic>? responseFormat,
   ) async {
-    if (capped) return null;
+    // The relay enforces the cap itself. After it says the cap is reached,
+    // wait an hour before asking again; the mirrored spend alone used to
+    // lock AI out for the rest of the month, even after the cap was raised.
+    final pausedUntil = DateTime.tryParse(prefs.getString(_cloudPausedKey) ?? '');
+    if (pausedUntil != null && _clock().isBefore(pausedUntil)) return null;
     try {
       final ep = await cloud!.endpoint();
       if (ep == null) return null;
@@ -315,12 +364,23 @@ class AiAssist {
       final cap = int.tryParse(res.headers['x-juno-cap-micros'] ?? '');
       if (spent != null) await prefs.setInt(_cloudSpentKey, spent);
       if (cap != null) await prefs.setInt(_cloudCapKey, cap);
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) {
+        if (res.statusCode == 429) {
+          await prefs.setString(_cloudPausedKey, _clock().add(const Duration(hours: 1)).toIso8601String());
+        }
+        await _noteError(errorReason(res));
+        return null;
+      }
+      await _noteOk();
       await prefs.setInt(_callsKey, callsThisMonth + 1);
       final body = _decode(res);
       if (body['model'] is String) await prefs.setString(_cloudModelKey, body['model'] as String);
       return _reply(body);
-    } on Object {
+    } on TimeoutException {
+      await _noteError('Juno cloud timed out');
+      return null;
+    } on Object catch (e) {
+      await _noteError(e is SocketException ? 'offline' : 'couldn’t reach Juno cloud');
       return null;
     }
   }
@@ -406,13 +466,12 @@ class AiAssist {
       'Lebanese Arabizi (e.g. "ahwe" coffee, "benzine" fuel, "ma2koul" food; "moteur" or "ishtirak" is the '
       'neighbourhood generator subscription, i.e. electricity), shop, brand or restaurant names, '
       'or short abbreviations. How this user filed past entries matters most: when a past note matches, follow '
-      'it. The scope (personal, household, other) tells you who it was for and which categories are usual for '
-      'it, but the note decides. Reply with only JSON {"category": "<exact name from the list>", "sure": '
+      'it. The scope (personal, household, other) says who it was for; the allowed list is that scope’s '
+      'categories. Reply with only JSON {"category": "<exact name from the list>", "sure": '
       'true|false}; sure is false when the note is ambiguous or you are guessing.';
 
   /// Picks one category for a single entry from its [note]. [categories] are
-  /// the allowed names (one kind); [usual] the ones this [scope] normally
-  /// uses; [examples] past (note, category) pairs of this user, most
+  /// the allowed names (one kind, and for spending, [scope]'s); [examples] past (note, category) pairs of this user, most
   /// relevant first. Sends only those, the amount and the scope. Null when
   /// no answer came back (off, capped, offline, failed); otherwise the exact
   /// allowed name, or a null category when the answer was off-list or broken.
@@ -421,13 +480,10 @@ class AiAssist {
     required String amount,
     required String scope,
     required List<String> categories,
-    List<String> usual = const [],
     List<(String note, String category)> examples = const [],
   }) async {
     if (categories.isEmpty || note.trim().isEmpty) return null;
-    final user = StringBuffer()
-      ..writeln('Allowed categories: ${categories.join(', ')}')
-      ..writeln(usual.isEmpty ? 'No categories are set as usual for $scope.' : 'Usual for $scope: ${usual.join(', ')}');
+    final user = StringBuffer()..writeln('Allowed categories: ${categories.join(', ')}');
     if (examples.isNotEmpty) {
       user.writeln('This user filed past entries like this:');
       for (final (n, c) in examples) {

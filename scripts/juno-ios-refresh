@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# Keeps Juno alive on the iPhone. GitHub builds an unsigned IPA after CI passes on
+# main (.github/workflows/ios.yml); whenever the phone is plugged in over USB, this
+# installs it with xtool, signed with a free Apple ID. That signature lasts 7 days,
+# so a build 3 or more days old is reinstalled ("renewed") on any plug-in, and a
+# newer GitHub build is installed as soon as it's there.
+#
+# Runs as the systemd user service juno-ios-refresh (scripts/juno-ios-refresh.service),
+# installed at ~/.local/bin/juno-ios-refresh. After changing this file:
+#   install -m755 scripts/juno-ios-refresh ~/.local/bin/ && systemctl --user restart juno-ios-refresh
+#
+# What it tells you (desktop notifications):
+#   - each install, and when it's done;
+#   - a failed install once per streak, quoting xtool's error. It keeps retrying
+#     while the phone stays plugged in, after 1, 2, 5, 10, then every 15 minutes;
+#     unplugging and plugging in again retries straight away;
+#   - from 5 days after the last install, once a day while no iPhone is connected:
+#     how many days are left before Juno stops opening.
+#
+# Files in ~/.local/share/juno-ios:
+#   Juno.ipa, run-id           the newest build and the GitHub run it came from
+#   Juno.ipa.1, Juno.ipa.2     the two builds before it (run-id.1, run-id.2)
+#   installed-run-id           the run of the build on the phone
+#   last-install               when it was installed (epoch seconds)
+#   last-warned                the day of the last expiry warning
+#   last.log, last.log.1       xtool's output for the last two install attempts
+#   branch                     whose builds to install, main unless set (juno-ios-use)
+#   devices                    optional UDIDs to install on (see pick_device)
+#
+# Rolling back a bad build by hand (it stays on until GitHub has a newer good build):
+#   cd ~/.local/share/juno-ios
+#   cp Juno.ipa.1 Juno.ipa        # or Juno.ipa.2 for the one before that
+#   rm -f installed-run-id        # makes the service install Juno.ipa
+# then unplug the phone and plug it in again. Leave run-id alone: it's what stops the
+# service downloading the bad build again.
+set -u
+
+DIR="${JUNO_IOS_DIR:-$HOME/.local/share/juno-ios}"
+IPA="$DIR/Juno.ipa"
+STAMP="$DIR/last-install"         # epoch seconds of the last good install
+RUNID="$DIR/run-id"               # GitHub run the cached IPA came from
+INSTALLED="$DIR/installed-run-id" # GitHub run of the build on the phone
+WARNED="$DIR/last-warned"         # YYYY-MM-DD of the last expiry warning
+LOG="$DIR/last.log"
+REPO="Kronbii/juno"
+BRANCH_FILE="$DIR/branch"  # which branch's builds to install; main unless set (see juno-ios-use)
+DEVICES="$DIR/devices"   # optional: the UDIDs to install on, one per line (see pick_device)
+DAY=$((24 * 3600))
+SIGNED_FOR=$((7 * DAY))    # a free Apple ID signature: Juno stops opening after this
+REFRESH_AFTER=$((3 * DAY)) # renew on any plug-in once the install is this old
+WARN_AFTER=$((5 * DAY))    # from then, warn once a day while the phone isn't plugged in
+RECHECK=$((15 * 60))   # while plugged in, look for a newer build this often
+POLL=20                # seconds between looks for the phone
+ICON="$HOME/.local/share/icons/hicolor/128x128/apps/juno.png"
+
+notify() { notify-send -a Juno -i "$ICON" "Juno on iPhone" "$1" 2>/dev/null || true; }
+
+# The clock, in epoch seconds (a function so the tests can run it on a fake one).
+now() { date +%s; }
+
+# The local calendar day of epoch time $1, as YYYY-MM-DD.
+day_of() { date -d "@$1" +%F; }
+
+# Days since 1970 of the local calendar day of epoch time $1. Counted from the date,
+# not from seconds, so a day with a clock change is still one day.
+day_number() { echo $(($(date -u -d "$(day_of "$1")" +%s) / DAY)); }
+
+# Replaces state file $1 with the line $2 in one step (write a temp file, then rename),
+# so a crash or a full disk never leaves it half written.
+write_state() {
+  local tmp
+  tmp=$(mktemp "$1.XXXXXX" 2>/dev/null) || return 1
+  if printf '%s\n' "$2" >"$tmp" && mv -f "$tmp" "$1"; then return 0; fi
+  rm -f "$tmp"
+  return 1
+}
+
+# When Juno was last installed, in epoch seconds, or 0 for never. A missing, empty or
+# garbled stamp, or one more than a day in the future, counts as never: the next
+# plug-in renews, rather than trusting a date that can't be right.
+last_install() {
+  local s=""
+  [ -f "$STAMP" ] && read -r s <"$STAMP" 2>/dev/null
+  if [[ "$s" =~ ^[0-9]{1,12}$ ]] && [ $((10#$s)) -le $(($(now) + DAY)) ]; then
+    echo $((10#$s))
+  else
+    echo 0
+  fi
+}
+
+# Moves file $1 to $1.1 and $1.1 to $1.2, dropping the old $1.2.
+keep_two() {
+  [ -f "$1.1" ] && mv -f "$1.1" "$1.2"
+  [ -f "$1" ] && mv -f "$1" "$1.1"
+  return 0
+}
+
+# Downloads the newest successful iOS build, if it isn't the cached one. The cached
+# one and the one before it are kept as Juno.ipa.1 and Juno.ipa.2 (see the header).
+fetch_latest() {
+  command -v gh >/dev/null || return 0
+  local id tmp branch
+  branch=$(cat "$BRANCH_FILE" 2>/dev/null || echo main)
+  id=$(timeout 30 gh run list --repo "$REPO" --workflow ios.yml --branch "${branch:-main}" --status success \
+    --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null) || return 0
+  [ -n "$id" ] || return 0
+  if [ -f "$IPA" ] && [ "$id" = "$(cat "$RUNID" 2>/dev/null)" ]; then return 0; fi
+  # Downloaded next to the IPA, so moving it into place is a rename, never half a file.
+  tmp=$(mktemp -d "$DIR/.download.XXXXXX") || return 0
+  if timeout 300 gh run download "$id" --repo "$REPO" -n Juno-ipa -D "$tmp" >/dev/null 2>&1 \
+    && [ -s "$tmp/Juno.ipa" ]; then
+    keep_two "$IPA"
+    keep_two "$RUNID"
+    mv "$tmp/Juno.ipa" "$IPA"
+    write_state "$RUNID" "$id"
+  fi
+  rm -rf "$tmp"
+}
+
+# The cached build isn't the one on the phone. Decided from files, not from
+# whether this plug-in downloaded it: a failed install (phone locked) or a
+# build fetched by hand still gets installed.
+newer_build() {
+  [ -f "$IPA" ] && [ "$(cat "$RUNID" 2>/dev/null)" != "$(cat "$INSTALLED" 2>/dev/null)" ]
+}
+
+# Why to install now ("update" or "renew"), or nothing.
+install_reason() {
+  [ -f "$IPA" ] || return 0
+  if newer_build; then
+    echo update
+  elif [ $(($(now) - $(last_install))) -ge "$REFRESH_AFTER" ]; then
+    echo renew
+  fi
+}
+
+installed() {
+  write_state "$STAMP" "$(now)"
+  if [ -f "$RUNID" ]; then write_state "$INSTALLED" "$(cat "$RUNID")"; else rm -f "$INSTALLED"; fi
+}
+
+# Seconds to wait before retrying after failed install number $1 of a streak:
+# 1, 2, 5 and 10 minutes, then 15 minutes from the fifth on.
+backoff_delay() {
+  case "$1" in
+    1) echo 60 ;;
+    2) echo 120 ;;
+    3) echo 300 ;;
+    4) echo 600 ;;
+    *) echo 900 ;;
+  esac
+}
+
+# The line of xtool's log that says what went wrong: its "Error:" line if it printed
+# one, else the first line that isn't a progress bar or the "Installing to device"
+# banner. Colours are stripped, the "Error:" prefix and a final full stop dropped.
+install_error() {
+  local lines line
+  lines=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$LOG" 2>/dev/null | tr '\r' '\n' \
+    | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
+    | grep -v -e '^$' -e '^\[[^]]*\]' -e '^Waiting for device' -e '^Installing to device')
+  line=$(grep -m1 -i -E '^(error|fatal)\b' <<<"$lines")
+  [ -n "$line" ] || line=$(head -n1 <<<"$lines")
+  line=$(sed -E 's/^(error|fatal( error)?)\b:?[[:space:]]*//I' <<<"$line")
+  line=${line%.}
+  printf '%s' "${line:0:160}"
+}
+
+# The notice for the first failed install of a streak; $1 is xtool's exit status.
+failure_notice() {
+  local why
+  if [ "$1" -eq 124 ]; then why="xtool was still going after 15 minutes"; else why=$(install_error); fi
+  [ -n "$why" ] || why="xtool gave no reason (see $LOG)"
+  local msg="Couldn't install: $why. Retrying while the phone stays plugged in."
+  case "$why" in
+    *[Ll]ock* | *[Pp]asscode* | *[Tt]rust* | *[Pp]air*) msg="$msg Unlock it, and tap Trust if it asks." ;;
+  esac
+  echo "$msg"
+}
+
+# What to tell the user while the phone isn't plugged in, or nothing: from 5 days
+# after the last install, how long Juno keeps opening (the signature runs out 7 days
+# after it). Days are calendar days, so the last one says "today".
+expiry_message() {
+  local stamp t ends left
+  stamp=$(last_install)
+  t=$(now)
+  [ "$stamp" -gt 0 ] && [ $((t - stamp)) -ge "$WARN_AFTER" ] || return 0
+  ends=$((stamp + SIGNED_FOR))
+  if [ "$t" -ge "$ends" ]; then
+    echo "Juno no longer opens until you plug in the phone."
+    return 0
+  fi
+  left=$(($(day_number "$ends") - $(day_number "$t")))
+  case "$left" in
+    0) echo "Juno stops opening today. Plug in the phone to renew it." ;;
+    1) echo "Juno stops opening tomorrow. Plug in the phone to renew it." ;;
+    *) echo "Juno stops opening in $left days. Plug in the phone to renew it." ;;
+  esac
+}
+
+# Shows the expiry message, at most once per calendar day.
+warn_expiry() {
+  local msg today
+  msg=$(expiry_message)
+  [ -n "$msg" ] || return 0
+  today=$(day_of "$(now)")
+  [ "$(cat "$WARNED" 2>/dev/null)" = "$today" ] && return 0
+  notify "$msg"
+  write_state "$WARNED" "$today"
+}
+
+# The device to install on. Without a devices file, the first connected iPhone: an iPad
+# (or anything else) plugged in is left alone, since picking the first device found used
+# to send the app to the iPad. With one, the first connected device it lists, by UDID
+# (idevice_id -l shows them; # starts a comment), which is how to add the iPad.
+pick_device() {
+  local u
+  for u in $(timeout 5 idevice_id -l 2>/dev/null); do
+    if [ -f "$DEVICES" ]; then
+      sed 's/#.*//; s/[[:space:]]//g' "$DEVICES" | grep -qxF "$u" && { echo "$u"; return 0; }
+    elif [ "$(timeout 5 ideviceinfo -u "$u" -k DeviceClass 2>/dev/null)" = iPhone ]; then
+      echo "$u"
+      return 0
+    fi
+  done
+  return 0
+}
+
+main() {
+  mkdir -p "$DIR"
+  rm -rf "$DIR"/.download.*   # left by a download that was cut off
+  # handled: the device already dealt with during this connection. failures: failed
+  # installs in a row on it; next_try: when to try again (the back-off).
+  local handled="" checked=0 udid reason t status failures=0 next_try=0
+  while true; do
+    t=$(now)
+    udid=$(pick_device)
+    if [ -z "$udid" ]; then
+      handled="" failures=0 next_try=0   # a new plug-in starts afresh
+      warn_expiry
+    elif [ "$udid" = "$handled" ] && [ $((t - checked)) -ge "$RECHECK" ]; then
+      handled=""   # still connected: go round again, which only installs if GitHub has something newer
+    fi
+    if [ -n "$udid" ] && [ "$udid" != "$handled" ] && [ "$t" -ge "$next_try" ]; then
+      checked=$t
+      fetch_latest
+      reason=$(install_reason)
+      if [ ! -f "$IPA" ]; then
+        notify "No app build found to install."
+        handled="$udid"
+      elif [ -n "$reason" ]; then
+        if [ "$failures" -eq 0 ]; then   # retries go quietly; "Done" closes the streak
+          if [ "$reason" = update ]; then notify "Phone connected, installing the new version…"
+          else notify "Phone connected, renewing Juno…"; fi
+        fi
+        [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
+        timeout 900 xtool install --usb --udid "$udid" "$IPA" >"$LOG" 2>&1
+        status=$?
+        if [ "$status" -eq 0 ]; then
+          installed
+          notify "Done. Juno is good for another 7 days."
+          handled="$udid" failures=0 next_try=0
+        else
+          failures=$((failures + 1))
+          next_try=$(($(now) + $(backoff_delay "$failures")))
+          [ "$failures" -gt 1 ] || notify "$(failure_notice "$status")"
+        fi
+      else
+        handled="$udid"
+      fi
+    fi
+    sleep "$POLL"
+  done
+}
+
+# Sourced by test/ios_refresh_test.dart for its functions; run as the service otherwise.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main; fi

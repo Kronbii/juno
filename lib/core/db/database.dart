@@ -1,8 +1,11 @@
 import 'package:clock/clock.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:juno/core/db/category_restructure.dart';
+import 'package:juno/core/db/db_location.dart';
 import 'package:juno/core/db/seed.dart';
 import 'package:juno/core/db/tables.dart';
+import 'package:juno/core/dev_guard.dart';
 
 export 'package:juno/core/db/tables.dart';
 
@@ -30,18 +33,27 @@ class AppDatabase extends _$AppDatabase {
   /// An in-memory database for tests.
   AppDatabase.memory(super.e);
 
-  static QueryExecutor _open() => driftDatabase(
-    name: const String.fromEnvironment('JUNO_DB', defaultValue: 'juno'),
-  );
+  /// The app's database: `juno` (debug builds: `juno-dev`, see [DevGuard]),
+  /// in app support on Linux and Documents on the iPhone (see
+  /// [resolveDatabaseDirectory]).
+  static QueryExecutor _open() {
+    final name = DevGuard.dbName;
+    return driftDatabase(
+      name: name,
+      native: DriftNativeOptions(databaseDirectory: () => resolveDatabaseDirectory(name)),
+    );
+  }
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
       await seedDefaults(this);
+      // Born scoped: nothing to restructure.
+      await setMeta(restructuredKey, '1');
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -66,6 +78,10 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('CREATE INDEX IF NOT EXISTS tx_to_account ON transactions (to_account_id)');
         await customStatement('CREATE INDEX IF NOT EXISTS tx_split ON transactions (split_group)');
       }
+      if (from < 7) await customStatement('CREATE INDEX IF NOT EXISTS tx_category ON transactions (category_id)');
+      // v7: two scopes and the starter lists. Same columns, new shape; the
+      // move itself runs at launch (restructureCategories), after a
+      // labelled backup, never inside the schema upgrade.
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');

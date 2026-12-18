@@ -48,16 +48,16 @@ class ThemeModeSetting extends Notifier<ThemeMode> {
 
 final themeModeProvider = NotifierProvider<ThemeModeSetting, ThemeMode>(ThemeModeSetting.new);
 
-/// The app-wide scope lens: null = everything, otherwise personal/household.
-/// Home, Activity and Insights all read it so switching it once re-frames the
-/// whole app.
+/// The app-wide scope lens: null = everything, otherwise personal or
+/// household. It narrows spending only; income is no one scope's. Home,
+/// Activity and Insights all read it so switching it once re-frames them.
 class ScopeFilter extends Notifier<Scope?> {
   static const _key = 'scopeFilter';
 
   @override
   Scope? build() {
     final v = ref.watch(prefsProvider).getString(_key);
-    return Scope.values.where((s) => s.name == v).firstOrNull;
+    return userScopes.where((s) => s.name == v).firstOrNull;
   }
 
   Future<void> set(Scope? scope) async {
@@ -144,6 +144,25 @@ final categoryMapProvider = Provider<Map<String, Category>>((ref) {
   return {for (final c in list) c.id: c};
 });
 
+/// id → the name to show where several scopes appear together: a name two
+/// scopes share gets its scope ("Subscriptions · Household").
+final categoryLabelsProvider = Provider<Map<String, String>>(
+  (ref) => categoryLabels(ref.watch(categoryMapProvider).values),
+);
+
+Map<String, String> categoryLabels(Iterable<Category> categories) {
+  final scopesByName = <String, Set<Scope>>{};
+  for (final c in categories.where((c) => c.kind == CategoryKind.expense)) {
+    (scopesByName[c.name.trim().toLowerCase()] ??= {}).add(c.scope);
+  }
+  return {
+    for (final c in categories)
+      c.id: c.kind == CategoryKind.expense && scopesByName[c.name.trim().toLowerCase()]!.length > 1
+          ? '${c.name} · ${c.scope.label}'
+          : c.name,
+  };
+}
+
 final accountMapProvider = Provider<Map<String, Account>>((ref) {
   final list = ref.watch(allAccountsProvider).value ?? const [];
   return {for (final a in list) a.id: a};
@@ -162,17 +181,26 @@ final txQueryProvider = StreamProvider.autoDispose.family<List<Transaction>, TxQ
   (ref, q) => ref.watch(ledgerProvider).watchTransactions(q),
 );
 
-/// Transactions in [month] under the current scope lens.
+/// Keeps what a scope lens shows: spending in [scope]; income and transfers
+/// always, since they belong to no scope (a salary pays for both). With no
+/// lens, everything.
+List<Transaction> underLens(List<Transaction> txs, Scope? scope) => scope == null
+    ? txs
+    : [
+        for (final t in txs)
+          if (t.type != TxType.expense || t.scope == scope) t,
+      ];
+
+/// Transactions in [month] under the current scope lens (see [underLens]).
 final monthTxProvider = StreamProvider.family<List<Transaction>, DateTime>((ref, month) {
   final scope = ref.watch(scopeFilterProvider);
   return ref
       .watch(ledgerProvider)
-      .watchTransactions(
-        TxQuery(from: Day.firstOfMonth(month), to: Day.lastOfMonth(month), scope: scope),
-      );
+      .watchTransactions(TxQuery(from: Day.firstOfMonth(month), to: Day.lastOfMonth(month)))
+      .map((txs) => underLens(txs, scope));
 });
 
-/// Transactions in [month] across both scopes (for the split tile).
+/// Transactions in [month] across both scopes (the split, budgets, saved).
 final monthTxAllScopesProvider = StreamProvider.family<List<Transaction>, DateTime>(
   (ref, month) => ref
       .watch(ledgerProvider)
@@ -188,12 +216,9 @@ final trailingTxProvider = StreamProvider.family<List<Transaction>, (DateTime, i
   return ref
       .watch(ledgerProvider)
       .watchTransactions(
-        TxQuery(
-          from: Day.firstOfMonth(DateTime(last.year, last.month - n + 1)),
-          to: Day.lastOfMonth(last),
-          scope: scope,
-        ),
-      );
+        TxQuery(from: Day.firstOfMonth(DateTime(last.year, last.month - n + 1)), to: Day.lastOfMonth(last)),
+      )
+      .map((txs) => underLens(txs, scope));
 });
 
 /// Your first entry's day, null before any (see Ledger.watchFirstEntryDay).
@@ -272,6 +297,9 @@ final allTxProvider = StreamProvider<List<Transaction>>(
 final txTotalsProvider = StreamProvider.autoDispose.family<TxTotals, TxQuery>(
   (ref, q) => ref.watch(ledgerProvider).watchTotals(q),
 );
+
+/// Entries saved on this device that haven't reached the cloud yet.
+final waitingEntriesProvider = StreamProvider<int>((ref) => ref.watch(ledgerProvider).watchWaitingEntries());
 
 final entryHistoryProvider = StreamProvider.family<List<EntryHistoryData>, String>(
   (ref, id) => ref.watch(ledgerProvider).watchHistory(id),

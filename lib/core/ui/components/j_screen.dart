@@ -141,12 +141,24 @@ class JScreen extends StatelessWidget {
                             for (final a in actions) ...[const SizedBox(width: JSpace.sm), a],
                           ],
                         ),
-                        if (header != null) ...[const SizedBox(height: JSpace.lg), header!],
-                        const SizedBox(height: JSpace.lg),
+                        SizedBox(height: header == null ? JSpace.lg : JSpace.md),
                       ],
                     ),
                   ),
                 ),
+                // The header (the Personal / Household switch) stays in view
+                // while the page scrolls, so the figures below always say
+                // whose they are.
+                if (header != null)
+                  PinnedHeaderSliver(
+                    child: ColoredBox(
+                      color: c.bg,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(hPad, JSpace.sm, hPad, JSpace.md),
+                        child: header,
+                      ),
+                    ),
+                  ),
                 for (final s in slivers)
                   SliverPadding(
                     padding: EdgeInsets.symmetric(horizontal: hPad),

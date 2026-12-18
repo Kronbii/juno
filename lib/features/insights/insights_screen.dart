@@ -42,9 +42,8 @@ final insightIdeasProvider =
               )
               .value ??
           const <Transaction>[];
-      final cats = ref.watch(categoryMapProvider);
       return (
-        alerts: detectAnomalies(history: history, categoryNames: {for (final k in cats.values) k.id: k.name}),
+        alerts: detectAnomalies(history: history, categoryNames: ref.watch(categoryLabelsProvider)),
         subscriptions: detectSubscriptions(history, ref.watch(recurringProvider).value ?? const <RecurringRule>[]),
         budgets: suggestBudgets(history: history, budgets: ref.watch(budgetsProvider).value ?? const []),
       );
@@ -76,10 +75,8 @@ class InsightsScreen extends ConsumerWidget {
     final prevTxs = ref.watch(monthTxProvider(prev)).value ?? const <Transaction>[];
     final trail = ref.watch(trailingTxProvider((month, 6))).value ?? const <Transaction>[];
     final cats = ref.watch(categoryMapProvider);
-    final posting = ref.watch(postingRulesProvider);
+    final labels = ref.watch(categoryLabelsProvider);
     final lens = ref.watch(scopeFilterProvider);
-    final accts = ref.watch(accountMapProvider);
-    final rates = ref.watch(ratesProvider);
     final wide = MediaQuery.sizeOf(context).width >= JSize.wideBreakpoint;
 
     final s = PeriodSummary.of(txs);
@@ -100,7 +97,7 @@ class InsightsScreen extends ConsumerWidget {
     final insights = compareInsights(
       current: s,
       previous: comparable ? ps : PeriodSummary.of(const []),
-      names: {for (final k in cats.values) k.id: k.name},
+      names: labels,
       prevLabel: pace.isCurrent ? 'this point in ${Day.month(prev)}' : Day.month(prev),
       // Under a scope lens every entry is that scope; a share would be 100%.
       scopeShare: lens == null,
@@ -112,38 +109,36 @@ class InsightsScreen extends ConsumerWidget {
       for (final e in ranked.take(_topN))
         Slice(
           id: e.key,
-          label: cats[e.key]?.name ?? 'Uncategorised',
+          label: labels[e.key] ?? 'No category',
           value: e.value,
           color: cats[e.key] == null ? otherColor(c) : seriesColor(c, cats[e.key]!.colorIndex),
         ),
       if (ranked.length > _topN)
+        // Not "Other": both lists have a category of that name.
         Slice(
-          label: 'Other',
+          label: 'Smaller categories',
           value: ranked.skip(_topN).fold(0, (a, e) => a + e.value),
           color: otherColor(c),
         ),
     ];
 
-    final subsMonthly = posting
-        .where((r) => r.type == TxType.expense && (lens == null || r.scope == lens))
-        .fold<double>(
-          0,
-          (sum, r) =>
-              sum +
-              (Fx.tryToUsd(_monthlyEquivalent(r).round(), accts[r.accountId]?.currency ?? baseCurrency, rates) ?? 0),
-        )
-        .round();
-
+    // Saved is income less all spending, whatever the lens: a salary pays
+    // for both scopes.
+    final whole = PeriodSummary.of(ref.watch(monthTxAllScopesProvider(month)).value ?? const <Transaction>[]);
     final kpis = Row(
       children: [
         Expanded(
-          child: JMicroStat(value: Money.whole(s.expense), label: 'Spent'),
+          child: JMicroStat(value: Money.whole(s.expense), label: lens == null ? 'Spent' : '${lens.label} spent'),
         ),
         Expanded(
-          child: JMicroStat(value: Money.whole(s.income), label: 'Income', valueColor: c.income),
+          child: JMicroStat(value: Money.whole(whole.income), label: 'Income', valueColor: c.income),
         ),
         Expanded(
-          child: JMicroStat(value: Money.whole(pace.avgDaily), label: 'Per day'),
+          child: JMicroStat(
+            value: whole.net < 0 ? '−${Money.whole(-whole.net)}' : Money.whole(whole.net),
+            label: whole.net < 0 ? 'Overspent' : (lens == null ? 'Saved' : 'Saved · all'),
+            valueColor: whole.net < 0 ? c.expense : c.income,
+          ),
         ),
         if (pace.isCurrent)
           Expanded(
@@ -262,7 +257,6 @@ class InsightsScreen extends ConsumerWidget {
     );
 
     final merchants = topMerchants(txs);
-    final biggest = [...txs.where((t) => t.type == TxType.expense)]..sort((a, b) => b.usd.compareTo(a.usd));
 
     final lists = JCard(
       title: 'Top places',
@@ -295,26 +289,6 @@ class InsightsScreen extends ConsumerWidget {
             ),
     );
 
-    final big = JCard(
-      title: 'Biggest entries',
-      child: biggest.isEmpty
-          ? Text('Nothing yet.', style: JType.body.copyWith(color: c.inkMuted))
-          : SlidableAutoCloseBehavior(
-              child: Column(children: [for (final t in biggest.take(5)) TxRow(tx: t, showDate: true)]),
-            ),
-    );
-
-    final subs = JMetricTile(
-      accent: JAccent.warn,
-      label: 'Recurring costs',
-      value: Money.whole(subsMonthly),
-      unit: '/ month',
-      compact: true,
-      caption: subsMonthly == 0
-          ? 'Add subscriptions and bills in Plan → Recurring.'
-          : '${Money.whole(subsMonthly * 12)} a year across ${posting.where((r) => r.type == TxType.expense && (lens == null || r.scope == lens)).length} rules',
-    );
-
     final worth = ref.watch(netWorthProvider(month));
     final worthNow = worth.isEmpty ? 0 : worth.last.$2;
     final worthDelta = worth.length < 2 ? 0 : worthNow - worth[worth.length - 2].$2;
@@ -333,7 +307,7 @@ class InsightsScreen extends ConsumerWidget {
     // the month's spend.
     final byTag = <String, int>{};
     for (final t in txs.where((t) => t.type == TxType.expense)) {
-      for (final tag in t.tagList.where((x) => !EntryTags.isPerson(x))) {
+      for (final tag in t.tagList.where((x) => !EntryTags.isPerson(x) && !EntryTags.isInternal(x))) {
         byTag[tag] = (byTag[tag] ?? 0) + t.usd;
       }
     }
@@ -379,42 +353,57 @@ class InsightsScreen extends ConsumerWidget {
 
     Widget gap() => const SizedBox(height: JSpace.gap);
 
-    return JScreen(
-      eyebrow: '03 — Insights',
-      title: 'Where it *went*',
-      header: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const ScopeLens(),
-          const SizedBox(height: JSpace.lg),
-          _MonthPicker(month: month),
-          const SizedBox(height: JSpace.md),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: JButton(
-              label: 'Month in review',
-              icon: Icons.auto_stories_outlined,
-              kind: JButtonKind.secondary,
-              dense: true,
-              onPressed: () => context.push('/insights/review'),
-            ),
+    // Cards that only earn their place with something to show.
+    final optional = [
+      ?suggestions,
+      ?peopleCard,
+      if (tagSlices.isNotEmpty) tagsCard,
+      if (merchants.isNotEmpty) lists,
+    ];
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _MonthPicker(month: month),
+        const SizedBox(height: JSpace.md),
+        kpis,
+        const SizedBox(height: JSpace.md),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: JButton(
+            label: 'Month in review',
+            icon: Icons.auto_stories_outlined,
+            kind: JButtonKind.secondary,
+            dense: true,
+            onPressed: () => context.push('/insights/review'),
           ),
-          const SizedBox(height: JSpace.lg),
-          kpis,
-        ],
-      ),
+        ),
+        const SizedBox(height: JSpace.lg),
+      ],
+    );
+
+    return JScreen(
+      title: 'Insights',
+      header: const ScopeLens(),
       slivers: [
+        SliverToBoxAdapter(child: header),
         SliverToBoxAdapter(
           child: wide
               // Two independent columns: each stacks its own cards, so a tall
-              // card (Suggestions) never leaves a hole beside a short one.
+              // card never leaves a hole beside a short one.
               ? Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
                       flex: 3,
                       child: Column(
-                        children: [breakdown, gap(), calendar, gap(), trend, gap(), netWorth, gap(), lists],
+                        children: [
+                          breakdown,
+                          if (lens == null) ...[gap(), scopeTrend],
+                          gap(),
+                          trend,
+                          gap(),
+                          calendar,
+                        ],
                       ),
                     ),
                     const SizedBox(width: JSpace.gap),
@@ -422,19 +411,12 @@ class InsightsScreen extends ConsumerWidget {
                       flex: 2,
                       child: Column(
                         children: [
+                          feed,
+                          gap(),
                           const MoneyHealthCard(),
                           gap(),
-                          feed,
-                          if (suggestions != null) ...[gap(), suggestions],
-                          gap(),
-                          subs,
-                          gap(),
-                          scopeTrend,
-                          if (peopleCard != null) ...[gap(), peopleCard],
-                          gap(),
-                          tagsCard,
-                          gap(),
-                          big,
+                          netWorth,
+                          for (final o in optional) ...[gap(), o],
                         ],
                       ),
                     ),
@@ -442,41 +424,25 @@ class InsightsScreen extends ConsumerWidget {
                 )
               : Column(
                   children: [
+                    breakdown,
+                    gap(),
                     feed,
-                    if (suggestions != null) ...[gap(), suggestions],
+                    if (lens == null) ...[gap(), scopeTrend],
+                    gap(),
+                    trend,
                     gap(),
                     const MoneyHealthCard(),
                     gap(),
                     calendar,
                     gap(),
-                    breakdown,
-                    gap(),
-                    trend,
-                    gap(),
-                    scopeTrend,
-                    if (peopleCard != null) ...[gap(), peopleCard],
-                    gap(),
-                    subs,
-                    gap(),
                     netWorth,
-                    gap(),
-                    tagsCard,
-                    gap(),
-                    lists,
-                    gap(),
-                    big,
+                    for (final o in optional) ...[gap(), o],
                   ],
                 ),
         ),
       ],
     );
   }
-
-  static double _monthlyEquivalent(RecurringRule r) => switch (r.frequency) {
-    Frequency.weekly => r.amountCents * 52 / 12 / r.interval,
-    Frequency.monthly => r.amountCents / r.interval,
-    Frequency.yearly => r.amountCents / 12 / r.interval,
-  };
 }
 
 class _MonthPicker extends ConsumerWidget {

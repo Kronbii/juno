@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Picks which branch's iPhone builds the juno-ios-refresh service installs.
+#   juno-ios-use native-ios-actions   try the test branch
+#   juno-ios-use main                 back to the normal app
+# The switch installs within a minute if the phone is plugged in, else on
+# the next connect. Juno's data on the phone is kept either way.
+set -eu
+branch="${1:-}"
+if [ -z "$branch" ]; then
+  echo "Following: $(cat "$HOME/.local/share/juno-ios/branch" 2>/dev/null || echo main)"
+  echo "Usage: juno-ios-use <branch>   (e.g. main, native-ios-actions)"
+  exit 0
+fi
+mkdir -p "$HOME/.local/share/juno-ios"
+echo "$branch" >"$HOME/.local/share/juno-ios/branch"
+systemctl --user restart juno-ios-refresh
+echo "Now following $branch. The phone gets its latest build when connected."

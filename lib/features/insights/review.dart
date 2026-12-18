@@ -44,8 +44,7 @@ class Review {
       )
       ..writeln('Income ${Money.whole(now.income)} · kept ${now.savingsRate == null ? '—' : pct(now.savingsRate!)}')
       ..writeln(
-        'Personal ${Money.whole(now.byScope[Scope.personal]!)} · Household ${Money.whole(now.byScope[Scope.household]!)}'
-        '${now.byScope[Scope.other]! > 0 ? ' · Other ${Money.whole(now.byScope[Scope.other]!)}' : ''}',
+        'Personal ${Money.whole(now.byScope[Scope.personal]!)} · Household ${Money.whole(now.byScope[Scope.household]!)}',
       );
     if (categoryMoves.isNotEmpty) {
       b.writeln('Biggest moves:');

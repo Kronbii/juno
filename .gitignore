@@ -57,3 +57,4 @@ supabase/.env.local
 # Local secrets — never commit
 .env
 .env.*
+test/_local/

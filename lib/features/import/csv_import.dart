@@ -309,31 +309,38 @@ String dedupeHash(String day, int cents, String description, int occurrence, {St
   return sha1.convert(utf8.encode('$account|$day|$cents|$norm|$occurrence')).toString().substring(0, 20);
 }
 
-/// Built-in keyword → category-name hints for first-time imports, before
-/// Juno has learned anything from your own history.
+/// Built-in keyword → category-name hints for first-time imports and
+/// offline Back Tap filing, before Juno has learned anything from your own
+/// history. Names are the starter lists' (see `starterCategories`); a name
+/// both scopes have (Groceries, Subscriptions, Other) resolves to the
+/// entry's own scope first. Matched at the start of a word (see
+/// [hintMatches]), so "rent" never fires on "parents".
 const keywordHints = <String, String>{
-  'uber eats': 'Dining',
-  'deliveroo': 'Dining',
-  'doordash': 'Dining',
-  'talabat': 'Dining',
-  'toters': 'Dining',
-  'restaurant': 'Dining',
-  'pizza': 'Dining',
-  'burger': 'Dining',
-  'mcdonald': 'Dining',
-  'kfc': 'Dining',
-  'starbucks': 'Coffee',
-  'coffee': 'Coffee',
-  'cafe': 'Coffee',
-  'uber': 'Transport',
-  'lyft': 'Transport',
-  'bolt': 'Transport',
-  'taxi': 'Transport',
-  'parking': 'Transport',
-  'shell': 'Fuel',
-  'total': 'Fuel',
-  'fuel': 'Fuel',
-  'gas station': 'Fuel',
+  'uber eats': 'Outings',
+  'deliveroo': 'Outings',
+  'talabat': 'Outings',
+  'toters': 'Outings',
+  'restaurant': 'Outings',
+  'pizza': 'Outings',
+  'burger': 'Outings',
+  'mcdonald': 'Outings',
+  'kfc': 'Outings',
+  'starbucks': 'Outings',
+  'coffee': 'Outings',
+  'cafe': 'Outings',
+  'lunch': 'Outings',
+  'dinner': 'Outings',
+  'drinks': 'Outings',
+  'cinema': 'Outings',
+  'uber': 'Transportation',
+  'bolt': 'Transportation',
+  'taxi': 'Transportation',
+  'service': 'Transportation',
+  'parking': 'Transportation',
+  'fuel': 'Transportation',
+  'benzine': 'Transportation',
+  'gas station': 'Transportation',
+  'moto': 'Transportation',
   'netflix': 'Subscriptions',
   'spotify': 'Subscriptions',
   'apple.com': 'Subscriptions',
@@ -341,36 +348,40 @@ const keywordHints = <String, String>{
   'youtube': 'Subscriptions',
   'disney': 'Subscriptions',
   'openai': 'Subscriptions',
+  'chatgpt': 'Subscriptions',
   'anthropic': 'Subscriptions',
   'github': 'Subscriptions',
+  'shahid': 'Subscriptions',
   'amazon': 'Shopping',
   'aliexpress': 'Shopping',
   'shein': 'Shopping',
-  'ikea': 'Household supplies',
-  'pharmacy': 'Health',
-  'clinic': 'Health',
-  'hospital': 'Health',
-  'gym': 'Fitness',
+  'clothes': 'Shopping',
+  'shoes': 'Shopping',
   'supermarket': 'Groceries',
   'grocery': 'Groceries',
-  'market': 'Groceries',
+  'groceries': 'Groceries',
   'carrefour': 'Groceries',
   'spinneys': 'Groceries',
-  'walmart': 'Groceries',
-  'costco': 'Groceries',
-  'electric': 'Utilities',
-  'water': 'Utilities',
-  'internet': 'Internet & phone',
-  'mobile': 'Internet & phone',
-  'airline': 'Travel',
-  'airbnb': 'Travel',
-  'booking.com': 'Travel',
-  'hotel': 'Travel',
+  'electric': 'Electricity',
+  'generator': 'Electricity',
+  'edl': 'Electricity',
+  'internet': 'Internet',
+  'fibre': 'Internet',
+  'fiber': 'Internet',
+  'ogero': 'Internet',
+  'plumber': 'Maintenance',
+  'electrician': 'Maintenance',
+  'repair': 'Maintenance',
+  'maintenance': 'Maintenance',
   'rent': 'Rent',
   'salary': 'Salary',
   'payroll': 'Salary',
   'refund': 'Refunds',
 };
+
+/// Whether hint [key] appears in [text] (lowercase) at the start of a word.
+bool hintMatches(String text, String key) =>
+    RegExp('(^|[^\\p{L}\\p{N}])${RegExp.escape(key)}', unicode: true).hasMatch(text);
 
 /// Builds review rows from a table and a mapping.
 List<ImportRow> buildRows({
@@ -380,8 +391,15 @@ List<ImportRow> buildRows({
   required Map<String, String> memory,
   required List<Category> categories,
   String accountId = '',
+  Scope scope = Scope.personal,
 }) {
-  final byName = {for (final k in categories) k.name.toLowerCase(): k};
+  // Two scopes can each have a "Subscriptions": names resolve to the one in
+  // the scope being imported into.
+  final ordered = [
+    ...categories.where((c) => c.kind == CategoryKind.income || c.scope == scope),
+    ...categories.where((c) => c.kind == CategoryKind.expense && c.scope != scope),
+  ];
+  final byName = {for (final k in ordered.reversed) k.name.toLowerCase(): k};
   final seen = <String, int>{};
   final out = <ImportRow>[];
 
@@ -435,7 +453,7 @@ List<ImportRow> buildRows({
     row.categoryId =
         (named == null || named.isEmpty
             ? null
-            : fuzzyMatch(named, categories.where((c) => c.kind == kind), (c) => c.name)?.id) ??
+            : fuzzyMatch(named, ordered.where((c) => c.kind == kind), (c) => c.name)?.id) ??
         suggestCategory(desc, row.type, memory, byName);
     out.add(row);
   }
@@ -467,7 +485,7 @@ String? suggestCategory(
   if (best != null) return best;
 
   // Longest keyword wins so "uber eats" beats "uber".
-  final keys = keywordHints.keys.where(d.contains).toList()..sort((a, b) => b.length.compareTo(a.length));
+  final keys = keywordHints.keys.where((k) => hintMatches(d, k)).toList()..sort((a, b) => b.length.compareTo(a.length));
   for (final k in keys) {
     final cat = byName[keywordHints[k]!.toLowerCase()];
     if (cat != null && cat.kind == wantKind) return cat.id;

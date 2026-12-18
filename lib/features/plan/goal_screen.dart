@@ -137,8 +137,9 @@ class GoalScreen extends ConsumerWidget {
                             IconButton(
                               tooltip: 'Remove',
                               icon: Icon(Icons.close_rounded, size: 16, color: c.inkFaint),
-                              onPressed: () {
-                                ref.read(ledgerProvider).deleteContribution(h.id);
+                              onPressed: () async {
+                                if (!await confirmDelete(context, what: 'this contribution')) return;
+                                await ref.read(ledgerProvider).deleteContribution(h.id);
                                 showToast('Contribution removed');
                               },
                             ),

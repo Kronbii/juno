@@ -18,6 +18,7 @@ import 'package:juno/features/smart/categorizer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/harness.dart';
+import 'support/starter_keys.dart';
 
 /// An OpenAI-style reply whose content is [content].
 http.Response answer(Object content) => http.Response.bytes(
@@ -66,7 +67,7 @@ void main() {
 
   setUp(() {
     sent = [];
-    respond = (_) => answer({'category': 'Dining', 'sure': true});
+    respond = (_) => answer({'category': 'Outings', 'sure': true});
   });
 
   Future<AppDatabase> fresh() async {
@@ -77,15 +78,16 @@ void main() {
 
   Future<List<Category>> cats(AppDatabase db) => db.select(db.categories).get();
 
-  TransactionsCompanion entry(String note, String category) => TransactionsCompanion.insert(
-    type: TxType.expense,
-    scope: Scope.personal,
-    amountCents: 500,
-    accountId: seedId('acct:cash'),
-    categoryId: Value(seedId('cat:$category')),
-    occurredOn: Day.today(),
-    note: Value(note),
-  );
+  TransactionsCompanion entry(String note, String category, {Scope scope = Scope.personal}) =>
+      TransactionsCompanion.insert(
+        type: TxType.expense,
+        scope: scope,
+        amountCents: 500,
+        accountId: seedId('acct:cash'),
+        categoryId: Value(seedId('cat:${starterKey(category)}')),
+        occurredOn: Day.today(),
+        note: Value(note),
+      );
 
   Future<CategoryGuess?> guess(AppDatabase db, String note, {AiAssist? with_, Scope scope = Scope.personal}) async =>
       guessCategory(
@@ -104,20 +106,23 @@ void main() {
       final db = await fresh();
       addTearDown(db.close);
       final l = Ledger(db);
-      await l.addTransaction(entry('Abu Elie', 'Groceries'));
+      await l.addTransaction(entry('Abu Elie', 'Outings'));
       // A later correction wins.
       await l.addTransaction(entry('abu elie', 'Shopping'));
       final g = await guess(db, 'Abu Elie ', with_: await ai());
       expect(g!.category.name, 'Shopping');
       expect(g.source, GuessSource.history);
       expect(sent, isEmpty);
+      // The same note for the household never lands in a personal category.
+      final home = await guess(db, 'Abu Elie', scope: Scope.household);
+      expect(home?.category.scope, anyOf(isNull, Scope.household));
     });
 
     test('with the AI off, a plain keyword is matched on the device', () async {
       final db = await fresh();
       addTearDown(db.close);
       final g = await guess(db, 'coffee');
-      expect(g!.category.name, 'Coffee');
+      expect(g!.category.name, 'Outings');
       expect(g.source, GuessSource.keywords);
       expect(g.provisional, isTrue, reason: 'for the AI to check once it can');
     });
@@ -127,15 +132,15 @@ void main() {
       addTearDown(db.close);
       final local = await guessOnDevice(
         db,
-        note: 'coffee with rania',
+        note: 'coffee with sam',
         scope: Scope.personal,
         type: TxType.expense,
         categories: await cats(db),
       );
-      expect(local!.category.name, 'Coffee', reason: 'what keywords alone would say');
-      respond = (_) => answer({'category': 'Dining', 'sure': true});
-      final g = await guess(db, 'coffee with rania', with_: await ai());
-      expect(g!.category.name, 'Dining');
+      expect(local!.category.name, 'Outings', reason: 'what keywords alone would say');
+      respond = (_) => answer({'category': 'Dates', 'sure': true});
+      final g = await guess(db, 'coffee with sam', with_: await ai());
+      expect(g!.category.name, 'Dates');
       expect(g.source, GuessSource.ai);
       expect(g.provisional, isFalse);
       expect(sent, hasLength(1));
@@ -146,7 +151,7 @@ void main() {
       addTearDown(db.close);
       respond = (_) => throw http.ClientException('offline');
       final g = await guess(db, 'coffee', with_: await ai());
-      expect(g!.category.name, 'Coffee');
+      expect(g!.category.name, 'Outings');
       expect(g.source, GuessSource.keywords);
       expect(g.provisional, isTrue);
       expect(sent, hasLength(1));
@@ -156,40 +161,42 @@ void main() {
       final db = await fresh();
       addTearDown(db.close);
       final l = Ledger(db);
-      final id = await l.addTransaction(entry('abu elie', 'Coffee'));
+      final id = await l.addTransaction(entry('abu elie', 'Outings'));
       await l.markFiling(id, byAi: false);
       expect(await l.merchantCategoryMemory(), isNot(contains('abu elie')));
       final byId = {for (final c in await cats(db)) c.id: c};
       expect(await pastExamples(db, 'abu elie', byId: byId), isEmpty, reason: 'nor shown to the AI as yours');
       expect((await guess(db, 'abu elie'))?.source, isNot(GuessSource.history));
       await l.updateTransaction(id, const TransactionsCompanion(note: Value('abu elie')));
-      expect((await l.merchantCategoryMemory())['abu elie'], seedId('cat:Coffee'), reason: 'edited: yours');
-      expect(await pastExamples(db, 'abu elie', byId: byId), [('abu elie', 'Coffee')]);
+      expect((await l.merchantCategoryMemory())['abu elie'], seedId('cat:p:Outings'), reason: 'edited: yours');
+      expect(await pastExamples(db, 'abu elie', byId: byId), [('abu elie', 'Outings')]);
     });
 
     test('a new note asks the AI once, with structured output, your categories and related past entries', () async {
       final db = await fresh();
       addTearDown(db.close);
       final l = Ledger(db);
-      await l.addTransaction(entry('tawlet lunch', 'Dining'));
-      await l.addTransaction(entry('generator bill', 'Utilities'));
-      final g = await guess(db, 'tawlet with friends', with_: await ai(), scope: Scope.household);
-      expect(g!.category.name, 'Dining');
+      await l.addTransaction(entry('tawlet lunch', 'Outings'));
+      await l.addTransaction(entry('uber ride', 'Transportation'));
+      await l.addTransaction(entry('generator bill', 'Electricity', scope: Scope.household));
+      final g = await guess(db, 'tawlet with friends', with_: await ai());
+      expect(g!.category.name, 'Outings');
       expect(g.source, GuessSource.ai);
       expect(sent, hasLength(1));
       final body = sent.single;
       final format = body['response_format'] as Map<String, dynamic>;
       expect(format['type'], 'json_schema');
       final allowed = allowedCategories(body);
-      expect(allowed, contains('Dining'));
+      expect(allowed, contains('Outings'));
       expect(allowed, isNot(contains('Salary')), reason: 'expense categories only');
+      expect(allowed, isNot(contains('Rent')), reason: 'the scope’s own categories only');
       final user = message(body);
       expect(user, contains('"tawlet with friends"'));
-      expect(user, contains('for Household'));
-      expect(user, contains('Usual for Household: Groceries'));
+      expect(user, contains('for Personal'));
+      expect(user, isNot(contains('generator bill')), reason: 'another scope’s entries name categories it can’t pick');
       expect(
-        user.indexOf('"tawlet lunch" → Dining'),
-        lessThan(user.indexOf('"generator bill" → Utilities')),
+        user.indexOf('"tawlet lunch" → Outings'),
+        lessThan(user.indexOf('"uber ride" → Transportation')),
         reason: 'past entries sharing a word come first',
       );
       expect(message(body, system: true), contains('Arabizi'));
@@ -203,9 +210,9 @@ void main() {
       expect(await guess(db, 'mystery thing', with_: assist), isNull);
       respond = (_) => answer('no idea');
       expect(await guess(db, 'mystery thing', with_: assist), isNull);
-      respond = (_) => answer({'category': 'dining ', 'sure': false});
+      respond = (_) => answer({'category': 'outings ', 'sure': false});
       final g = await guess(db, 'mystery thing', with_: assist);
-      expect(g!.category.name, 'Dining', reason: 'case and spaces forgiven, names kept exact');
+      expect(g!.category.name, 'Outings', reason: 'case and spaces forgiven, names kept exact');
       expect(g.sure, isFalse);
     });
 
@@ -256,21 +263,21 @@ void main() {
       for (var run = 0; run < 3; run++) {
         expect(await fileQuickEntries(db, ledger: l, ai: assist), run == 0 ? 2 : 0);
       }
-      expect(await categoryOf(coffee), seedId('cat:Coffee'), reason: 'filed on the device, no waiting');
-      expect(await categoryOf(taxi), seedId('cat:Transport'));
+      expect(await categoryOf(coffee), seedId('cat:p:Outings'), reason: 'filed on the device, no waiting');
+      expect(await categoryOf(taxi), seedId('cat:p:Transportation'));
       expect(sent, hasLength(3), reason: 'one attempt a run: no answer ends it');
       expect((await l.filings()).keys, unorderedEquals([coffee, taxi]));
-      expect(await db.meta('quick.filing.tries.$coffee'), isNull);
-      expect(await db.meta('quick.filing.tries.$taxi'), isNull);
+      expect(await db.meta('$filingTriesPrefix$coffee'), isNull);
+      expect(await db.meta('$filingTriesPrefix$taxi'), isNull);
 
       sent.clear();
       picks({
-        'coffee kalei': {'category': 'Dining', 'sure': true},
-        'taxi hamra': {'category': 'Transport', 'sure': true},
+        'coffee kalei': {'category': 'Dates', 'sure': true},
+        'taxi hamra': {'category': 'Transportation', 'sure': true},
       });
       expect(await fileQuickEntries(db, ledger: l, ai: assist), 1);
-      expect(await categoryOf(coffee), seedId('cat:Dining'), reason: 'the AI’s pick replaces the keyword’s');
-      expect(await categoryOf(taxi), seedId('cat:Transport'));
+      expect(await categoryOf(coffee), seedId('cat:p:Dates'), reason: 'the AI’s pick replaces the keyword’s');
+      expect(await categoryOf(taxi), seedId('cat:p:Transportation'));
       expect(sent, hasLength(2));
       expect(await l.filings(), isEmpty);
 
@@ -278,7 +285,7 @@ void main() {
       sent.clear();
       final again = await quick('coffee kalei');
       await fileQuickEntries(db, ledger: l, ai: assist);
-      expect(await categoryOf(again), seedId('cat:Dining'));
+      expect(await categoryOf(again), seedId('cat:p:Dates'));
       expect(sent, isEmpty);
       expect(await l.filings(), isEmpty);
     });
@@ -292,7 +299,7 @@ void main() {
       await fileQuickEntries(db, ledger: l, ai: assist);
       expect((await l.filings()).keys, unorderedEquals([mine, resaved, moved]));
 
-      await l.updateTransaction(mine, TransactionsCompanion(categoryId: Value(seedId('cat:Dining'))));
+      await l.updateTransaction(mine, TransactionsCompanion(categoryId: Value(seedId('cat:p:Dates'))));
       expect((await l.filings()).keys, isNot(contains(mine)), reason: 'an edit makes it yours');
       // By sync from another device: saved again as it was, or recategorised.
       final t = await (db.select(db.transactions)..where((t) => t.id.equals(resaved))).getSingle();
@@ -301,44 +308,44 @@ void main() {
       );
       await (db.update(
         db.transactions,
-      )..where((x) => x.id.equals(moved))).write(TransactionsCompanion(categoryId: Value(seedId('cat:Health'))));
+      )..where((x) => x.id.equals(moved))).write(TransactionsCompanion(categoryId: Value(seedId('cat:p:Other'))));
 
       sent.clear();
-      respond = (_) => answer({'category': 'Education', 'sure': true});
+      respond = (_) => answer({'category': 'Other', 'sure': true});
       expect(await fileQuickEntries(db, ledger: l, ai: assist), 0);
       expect(sent, isEmpty);
-      expect(await categoryOf(mine), seedId('cat:Dining'));
-      expect(await categoryOf(resaved), seedId('cat:Coffee'));
-      expect(await categoryOf(moved), seedId('cat:Health'));
+      expect(await categoryOf(mine), seedId('cat:p:Dates'));
+      expect(await categoryOf(resaved), seedId('cat:p:Outings'));
+      expect(await categoryOf(moved), seedId('cat:p:Other'));
       expect(await l.filings(), isEmpty);
     });
 
     test('an unsure pick shows as such until you edit it, is not asked again and teaches nothing', () async {
       final id = await quick('tawlet');
       final assist = await ai();
-      respond = (_) => answer({'category': 'Coffee', 'sure': false});
+      respond = (_) => answer({'category': 'Outings', 'sure': false});
       expect(await fileQuickEntries(db, ledger: l, ai: assist), 1);
-      expect(await categoryOf(id), seedId('cat:Coffee'));
-      expect(await l.watchUnsureFilings().first, {id: seedId('cat:Coffee')});
+      expect(await categoryOf(id), seedId('cat:p:Outings'));
+      expect(await l.watchUnsureFilings().first, {id: seedId('cat:p:Outings')});
       expect(await l.merchantCategoryMemory(), isNot(contains('tawlet')), reason: 'a guess isn’t your habit yet');
       await fileQuickEntries(db, ledger: l, ai: assist);
       expect(sent, hasLength(1), reason: 'asked once');
       await l.updateTransaction(id, const TransactionsCompanion(note: Value('tawlet')));
       expect(await l.watchUnsureFilings().first, isEmpty, reason: 'opened and saved: confirmed');
-      expect((await l.merchantCategoryMemory())['tawlet'], seedId('cat:Coffee'));
+      expect((await l.merchantCategoryMemory())['tawlet'], seedId('cat:p:Outings'));
     });
 
     test('an answer that places nothing costs a try; two tries each at most', () async {
-      final a = await quick('tawlet', scope: Scope.other);
-      final b = await quick('zzz', scope: Scope.other);
+      final a = await quick('tawlet', scope: Scope.household);
+      final b = await quick('zzz', scope: Scope.household);
       final assist = await ai();
       picks({
         'tawlet': {'category': 'Other', 'sure': true},
       });
       expect(await fileQuickEntries(db, ledger: l, ai: assist), 1);
-      expect(await categoryOf(a), seedId('cat:Other'));
+      expect(await categoryOf(a), seedId('cat:h:Other'));
       final filed = await (db.select(db.transactions)..where((t) => t.id.equals(a))).getSingle();
-      expect(filed.scope, Scope.other, reason: 'filing never changes who it was for');
+      expect(filed.scope, Scope.household, reason: 'filing never changes who it was for');
       await fileQuickEntries(db, ledger: l, ai: assist);
       final calls = sent.length;
       await fileQuickEntries(db, ledger: l, ai: assist);
@@ -351,7 +358,7 @@ void main() {
         await quick('mystery $i');
       }
       final assist = await ai();
-      respond = (_) => answer({'category': 'Dining', 'sure': true});
+      respond = (_) => answer({'category': 'Dates', 'sure': true});
       expect(await fileQuickEntries(db, ledger: l, ai: assist, max: 2), 2);
       expect(sent, hasLength(2));
       expect(await fileQuickEntries(db, ledger: l, ai: assist, max: 2), 2);
@@ -363,7 +370,7 @@ void main() {
       final old = await quick('coffee', daysAgo: 20);
       final gone = await quick('coffee shop');
       for (final id in [old, gone]) {
-        await l.updateTransaction(id, TransactionsCompanion(categoryId: Value(seedId('cat:Coffee'))));
+        await l.updateTransaction(id, TransactionsCompanion(categoryId: Value(seedId('cat:p:Outings'))));
         await l.markFiling(id, byAi: false);
       }
       // Deleted on another device, arriving by sync.
@@ -374,30 +381,29 @@ void main() {
       await fileQuickEntries(db, ledger: l, ai: assist);
       expect(sent, isEmpty);
       expect(await l.filings(), isEmpty);
-      expect(await categoryOf(old), seedId('cat:Coffee'));
+      expect(await categoryOf(old), seedId('cat:p:Outings'));
     });
 
     test('from the iOS inbox: a sentence’s category gets the AI’s second look; one you picked is final', () async {
       final added = await IntentInbox.importItems(db, const [
         InboxItem(id: 'A1', text: '12 coffee kalei'),
-        InboxItem(id: 'B2', amount: 5, category: 'Coffee', scope: 'personal', note: 'beans'),
+        InboxItem(id: 'B2', amount: 5, category: 'Outings', scope: 'personal', note: 'beans'),
         InboxItem(id: 'C3', amount: 7, scope: 'personal', note: 'taxi hamra'),
       ]);
       expect(added, 3);
-      expect(await categoryOf('a1'), seedId('cat:Coffee'), reason: 'read from the sentence at once');
+      expect(await categoryOf('a1'), seedId('cat:p:Outings'), reason: 'read from the sentence at once');
       expect((await l.filings()).keys, ['a1']);
       expect(await categoryOf('c3'), isNull, reason: 'Log purchase: filed by Juno after import');
 
       final assist = await ai();
-      // The sentence's note is what's left of it: "Kalei".
       picks({
-        'kalei': {'category': 'Dining', 'sure': true},
-        'taxi hamra': {'category': 'Transport', 'sure': true},
+        'coffee kalei': {'category': 'Dates', 'sure': true},
+        'taxi hamra': {'category': 'Transportation', 'sure': true},
       });
       await fileQuickEntries(db, ledger: l, ai: assist);
-      expect(await categoryOf('a1'), seedId('cat:Dining'));
-      expect(await categoryOf('b2'), seedId('cat:Coffee'), reason: 'chosen in Siri or a widget');
-      expect(await categoryOf('c3'), seedId('cat:Transport'));
+      expect(await categoryOf('a1'), seedId('cat:p:Dates'));
+      expect(await categoryOf('b2'), seedId('cat:p:Outings'), reason: 'chosen in Siri or a widget');
+      expect(await categoryOf('c3'), seedId('cat:p:Transportation'));
       expect(sent, hasLength(2));
       expect(await l.filings(), isEmpty);
     });
@@ -406,7 +412,7 @@ void main() {
       final id = await quick('mystery');
       Future<void> run(AiAssist a, {Duration timeout = const Duration(seconds: 8)}) async {
         expect(await fileQuickEntries(db, ledger: l, ai: a, timeout: timeout), 0);
-        expect(await db.meta('quick.filing.tries.$id'), isNull);
+        expect(await db.meta('$filingTriesPrefix$id'), isNull);
         expect(await categoryOf(id), isNull);
       }
 
@@ -420,7 +426,7 @@ void main() {
           await SharedPreferences.getInstance(),
           client: MockClient((req) async {
             capped++;
-            return answer({'category': 'Dining', 'sure': true});
+            return answer({'category': 'Dates', 'sure': true});
           }),
         ),
       );
@@ -437,15 +443,15 @@ void main() {
         await SharedPreferences.getInstance(),
         client: MockClient((req) async {
           await Future<void>.delayed(const Duration(milliseconds: 400));
-          return answer({'category': 'Dining', 'sure': true});
+          return answer({'category': 'Dates', 'sure': true});
         }),
       );
       await run(slow, timeout: const Duration(milliseconds: 50));
 
       // Back to normal: still has both of its tries.
-      respond = (_) => answer({'category': 'Dining', 'sure': true});
+      respond = (_) => answer({'category': 'Dates', 'sure': true});
       expect(await fileQuickEntries(db, ledger: l, ai: assist), 1);
-      expect(await categoryOf(id), seedId('cat:Dining'));
+      expect(await categoryOf(id), seedId('cat:p:Dates'));
     });
 
     test('a keyword guess you since filed the same way by hand is settled from history, without the AI', () async {
@@ -455,11 +461,11 @@ void main() {
       await fileQuickEntries(db, ledger: l, ai: assist);
       expect((await l.filings()).keys, [id]);
       // Logged again in the app and filed by hand.
-      await l.addTransaction(entry('coffee kalei', 'Dining'));
+      await l.addTransaction(entry('coffee kalei', 'Dates'));
       sent.clear();
-      respond = (_) => answer({'category': 'Education', 'sure': true});
+      respond = (_) => answer({'category': 'Other', 'sure': true});
       expect(await fileQuickEntries(db, ledger: l, ai: assist), 1);
-      expect(await categoryOf(id), seedId('cat:Dining'));
+      expect(await categoryOf(id), seedId('cat:p:Dates'));
       expect(sent, isEmpty);
       expect(await l.filings(), isEmpty);
     });
@@ -471,58 +477,62 @@ void main() {
       await fileQuickEntries(db, ledger: l, ai: assist);
       Future<Transaction> row() => (db.select(db.transactions)..where((t) => t.id.equals(id))).getSingle();
       final before = await row();
-      respond = (_) => answer({'category': 'Coffee', 'sure': true});
+      respond = (_) => answer({'category': 'Outings', 'sure': true});
       expect(await fileQuickEntries(db, ledger: l, ai: assist), 0);
       expect((await row()).updatedAt, before.updatedAt, reason: 'nothing new to sync');
       expect(await l.filings(), isEmpty);
-      expect((await l.merchantCategoryMemory())['coffee'], seedId('cat:Coffee'));
+      expect((await l.merchantCategoryMemory())['coffee'], seedId('cat:p:Outings'));
     });
 
     test('with no AI set up, keyword guesses are final and teach your history', () async {
       final id = await quick('coffee kalei');
       expect(await fileQuickEntries(db, ledger: l), 1);
-      expect(await categoryOf(id), seedId('cat:Coffee'));
+      expect(await categoryOf(id), seedId('cat:p:Outings'));
       expect(await l.filings(), isEmpty);
-      expect((await l.merchantCategoryMemory())['coffee kalei'], seedId('cat:Coffee'));
+      expect((await l.merchantCategoryMemory())['coffee kalei'], seedId('cat:p:Outings'));
       // Marked by a Back Tap link while the AI was off: cleared on the next run.
       final linked = await quick('coffee beans');
-      await l.updateTransaction(linked, TransactionsCompanion(categoryId: Value(seedId('cat:Coffee'))));
+      await l.updateTransaction(linked, TransactionsCompanion(categoryId: Value(seedId('cat:p:Outings'))));
       await l.markFiling(linked, byAi: false);
       await fileQuickEntries(db, ledger: l);
       expect(await l.filings(), isEmpty);
     });
 
     test('a corrupt mark is dropped rather than hiding the entry from your history forever', () async {
-      final id = await l.addTransaction(entry('abu elie', 'Coffee'));
+      final id = await l.addTransaction(entry('abu elie', 'Outings'));
       await db.setMeta(Ledger.filingKey(id), '{not json');
       expect(await l.merchantCategoryMemory(), isNot(contains('abu elie')));
       expect(await l.watchUnsureFilings().first, isEmpty);
       await fileQuickEntries(db, ledger: l);
       expect(await db.meta(Ledger.filingKey(id)), isNull);
-      expect((await l.merchantCategoryMemory())['abu elie'], seedId('cat:Coffee'));
+      expect((await l.merchantCategoryMemory())['abu elie'], seedId('cat:p:Outings'));
     });
 
     test('years of unsure marks never opened: the run stays quick and correct', () async {
       await db.transaction(() async {
         for (var i = 0; i < 1500; i++) {
-          final id = await l.addTransaction(entry('thing $i', 'Coffee'));
+          final id = await l.addTransaction(entry('thing $i', 'Outings'));
           await l.markFiling(id, byAi: true);
         }
       });
       final fresh = await quick('tawlet');
       final assist = await ai();
-      respond = (_) => answer({'category': 'Dining', 'sure': true});
+      respond = (_) => answer({'category': 'Dates', 'sure': true});
       final sw = Stopwatch()..start();
       expect(await fileQuickEntries(db, ledger: l, ai: assist), 1);
       expect(sw.elapsed, lessThan(const Duration(seconds: 10)));
       expect(sent, hasLength(1), reason: 'unsure picks are never asked again');
       expect(await l.filings(), hasLength(1500));
-      expect(await categoryOf(fresh), seedId('cat:Dining'));
+      expect(await categoryOf(fresh), seedId('cat:p:Dates'));
     });
   });
 
   test('links: scope=other is understood', () {
-    expect(QuickAdd.parse(Uri.parse('juno://add?amount=3&note=x&scope=Other'))!.scope, Scope.other);
+    expect(
+      QuickAdd.parse(Uri.parse('juno://add?amount=3&note=x&scope=Other'))!.scope,
+      Scope.personal,
+      reason: 'the retired third scope is yours',
+    );
     expect(QuickAdd.parse(Uri.parse('juno://add?amount=3&scope=household'))!.scope, Scope.household);
   });
 
@@ -533,43 +543,43 @@ void main() {
       tester,
       demo: false,
       prefs: {'ai.key': 'sk-test'},
-      ai: (sp) => AiAssist(sp, client: MockClient((req) async => answer({'category': 'Gifts', 'sure': true}))),
+      ai: (sp) => AiAssist(sp, client: MockClient((req) async => answer({'category': 'Other', 'sure': true}))),
     );
     await h.go('/settings/back-tap');
     final field = find.byType(TextField).last;
     await tester.ensureVisible(field);
-    await tester.enterText(field, 'juno://add?amount=25&note=flowers%20for%20rania&scope=other');
+    await tester.enterText(field, 'juno://add?amount=25&note=flowers%20for%20sam&scope=other');
     await tester.tap(find.text('Run link'));
     await h.settle(8);
     final t = (await tester.runAsync(() => h.db.select(h.db.transactions).get()))!.single;
-    expect(t.categoryId, seedId('cat:Gifts'));
-    expect(t.scope, Scope.other);
-    expect(t.note, 'flowers for rania');
+    expect(t.categoryId, seedId('cat:p:Other'));
+    expect(t.scope, Scope.personal);
+    expect(t.note, 'flowers for sam');
     expect(t.tagList, contains('quick'));
-    expect(find.textContaining('Gifts · Other'), findsOneWidget);
+    expect(find.textContaining('Other · Personal'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await h.dispose();
   });
 
-  testWidgets('Back Tap sentence link: "25 flowers for rania" + Other → amount and note read, filed, saved', (
+  testWidgets('Back Tap sentence link: "25 flowers for sam" + Other → amount and note read, filed, saved', (
     tester,
   ) async {
     final h = await boot(
       tester,
       demo: false,
       prefs: {'ai.key': 'sk-test'},
-      ai: (sp) => AiAssist(sp, client: MockClient((req) async => answer({'category': 'Gifts', 'sure': true}))),
+      ai: (sp) => AiAssist(sp, client: MockClient((req) async => answer({'category': 'Other', 'sure': true}))),
     );
     await h.go('/settings/back-tap');
     final field = find.byType(TextField).last;
     await tester.ensureVisible(field);
-    await tester.enterText(field, 'juno://add?scope=other&text=25%20flowers%20for%20rania');
+    await tester.enterText(field, 'juno://add?scope=other&text=25%20flowers%20for%20sam');
     await tester.tap(find.text('Run link'));
     await h.settle(8);
     final t = (await tester.runAsync(() => h.db.select(h.db.transactions).get()))!.single;
     expect(t.amountCents, 2500);
-    expect(t.categoryId, seedId('cat:Gifts'));
-    expect(t.scope, Scope.other);
+    expect(t.categoryId, seedId('cat:p:Other'));
+    expect(t.scope, Scope.personal);
     expect(t.note.toLowerCase(), contains('flowers'));
     expect(tester.takeException(), isNull);
     await h.dispose();
@@ -591,10 +601,10 @@ void main() {
     await tester.tap(find.text('Run link'));
     await h.settle(8);
     final t = (await tester.runAsync(() => h.db.select(h.db.transactions).get()))!.single;
-    expect(t.categoryId, seedId('cat:Coffee'));
+    expect(t.categoryId, seedId('cat:p:Outings'));
     final marks = (await tester.runAsync(() => h.ledger.filings()))!;
     expect(marks[t.id]?.byAi, isFalse);
-    expect(find.textContaining('Coffee · Personal'), findsOneWidget);
+    expect(find.textContaining('Outings · Personal'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await h.dispose();
   });
@@ -611,7 +621,7 @@ void main() {
             scope: Scope.personal,
             amountCents: 900,
             accountId: seedId('acct:cash'),
-            categoryId: Value(seedId('cat:Coffee')),
+            categoryId: Value(seedId('cat:p:Outings')),
             occurredOn: Day.today(),
             note: const Value('tawlet'),
             tags: const Value(',quick,'),
@@ -621,13 +631,13 @@ void main() {
       },
     );
     await h.go('/activity');
-    expect(find.textContaining('Coffee?'), findsOneWidget);
+    expect(find.textContaining('Outings?'), findsOneWidget);
     await tester.tap(find.text('tawlet'));
     await h.settle();
     await tester.tap(find.textContaining(r'Save $9.00').first);
     await h.settle();
-    expect(find.textContaining('Coffee?'), findsNothing, reason: 'saved as it was: confirmed');
-    expect(find.textContaining('Coffee'), findsWidgets);
+    expect(find.textContaining('Outings?'), findsNothing, reason: 'saved as it was: confirmed');
+    expect(find.textContaining('Outings'), findsWidgets);
     expect(await tester.runAsync(() => h.ledger.filings()), isEmpty);
     expect(tester.takeException(), isNull);
     await h.dispose();

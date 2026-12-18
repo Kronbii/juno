@@ -43,7 +43,8 @@ abstract final class HomeWidgetSync {
       HomeWidget.saveWidgetData<String>(
         'presets',
         jsonEncode([
-          for (final p in presets) {'category': p.categoryName, 'amount': p.amountCents / 100, 'label': p.label},
+          for (final p in presets)
+            {'category': p.categoryName, 'scope': p.scope.name, 'amount': p.amountCents / 100, 'label': p.label},
         ]),
       ),
       HomeWidget.saveWidgetData<String>('month', Day.month(month).toUpperCase()),
@@ -53,7 +54,6 @@ abstract final class HomeWidgetSync {
       HomeWidget.saveWidgetData<String>('spent', Money.whole(s.expense)),
       HomeWidget.saveWidgetData<String>('personal', Money.whole(s.byScope[Scope.personal]!)),
       HomeWidget.saveWidgetData<String>('household', Money.whole(s.byScope[Scope.household]!)),
-      HomeWidget.saveWidgetData<String>('other', Money.whole(s.byScope[Scope.other]!)),
       HomeWidget.saveWidgetData<String>('pace', '${Money.whole(pace.avgDaily)}/day'),
       HomeWidget.saveWidgetData<double>('budgetRatio', top?.ratio ?? 0),
       HomeWidget.saveWidgetData<String>(

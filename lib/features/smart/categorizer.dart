@@ -25,11 +25,10 @@ class CategoryGuess {
 
 /// Picks a category for an entry from its note. Your history first: the
 /// same note filed before is free and follows your corrections. Then the
-/// AI, given your categories, the ones usual for [scope] and your past
-/// entries that share words with the note. The on-device keywords only when
-/// the AI is off, can't be reached or can't place it — a guess [markGuess]
-/// leaves for the AI to check later. Null when nothing fits; [timeout]
-/// bounds the wait.
+/// AI, given [scope]'s categories and your past entries that share words
+/// with the note. The on-device keywords only when the AI is off, can't be
+/// reached or can't place it — a guess [markGuess] leaves for the AI to
+/// check later. Null when nothing fits; [timeout] bounds the wait.
 Future<CategoryGuess?> guessCategory(
   AppDatabase db, {
   required String note,
@@ -57,12 +56,14 @@ Future<CategoryGuess?> guessCategory(
   return asked?.guess ?? local;
 }
 
-/// The categories an entry of [type] may go to.
-List<Category> _pool(List<Category> categories, TxType type) {
+/// The categories an entry may go to. Spending is filed within its scope: a
+/// household entry never lands in a personal category, and two scopes'
+/// "Subscriptions" never collide.
+List<Category> _pool(List<Category> categories, Scope scope, TxType type) {
   final kind = type == TxType.income ? CategoryKind.income : CategoryKind.expense;
   return [
     for (final c in categories)
-      if (c.kind == kind && !c.archived && c.deletedAt == null) c,
+      if (c.kind == kind && !c.archived && c.deletedAt == null && (kind == CategoryKind.income || c.scope == scope)) c,
   ];
 }
 
@@ -76,7 +77,7 @@ Future<CategoryGuess?> guessOnDevice(
   required List<Category> categories,
 }) async {
   final text = note.trim();
-  final pool = _pool(categories, type);
+  final pool = _pool(categories, scope, type);
   if (text.isEmpty || pool.isEmpty) return null;
   final byId = {for (final c in pool) c.id: c};
   final memory = await Ledger(db).merchantCategoryMemory();
@@ -101,7 +102,7 @@ Future<({CategoryGuess? guess})?> askAi(
 }) async {
   if (!ai.enabled) return null;
   final text = note.trim();
-  final pool = _pool(categories, type);
+  final pool = _pool(categories, scope, type);
   if (text.isEmpty || pool.isEmpty) return (guess: null);
   final byName = {for (final c in pool) c.name: c};
   final r = await ai
@@ -110,10 +111,6 @@ Future<({CategoryGuess? guess})?> askAi(
         amount: Fx.format(amountCents, currency),
         scope: scope.label,
         categories: byName.keys.toList(),
-        usual: [
-          for (final c in pool)
-            if (c.defaultScope == scope) c.name,
-        ],
         examples: await pastExamples(db, text, byId: {for (final c in pool) c.id: c}),
       )
       .timeout(timeout, onTimeout: () => null);
@@ -168,6 +165,11 @@ Set<String> _words(String s) => {
   for (final w in s.toLowerCase().split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)))
     if (w.length >= 3) w,
 };
+
+/// Local counter of AI answers that placed nothing, per entry. Versioned:
+/// older builds counted every failed request (offline, a relay error) as a
+/// try, and their counters stranded entries uncategorised for good.
+const filingTriesPrefix = 'quick.filing.v2.tries.';
 
 /// Files quick entries (Back Tap, Siri, Shortcuts, widgets) whose category
 /// nobody chose; run on open and resume.
@@ -246,7 +248,7 @@ Future<int> fileQuickEntries(
 
   var calls = 0;
   for (final t in toCheck) {
-    final triedKey = 'quick.filing.tries.${t.id}';
+    final triedKey = '$filingTriesPrefix${t.id}';
     final tries = int.tryParse(await db.meta(triedKey) ?? '') ?? 0;
     if (tries >= 2) continue;
     // Filed the same way by you since: no need to ask.

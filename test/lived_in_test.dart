@@ -20,6 +20,7 @@ import 'package:juno/features/plan/recurrence.dart';
 import 'package:juno/features/settings/balance_check.dart';
 
 import 'support/harness.dart';
+import 'support/starter_keys.dart';
 
 /// What the simulated user did, for the invariants.
 class Life {
@@ -74,7 +75,7 @@ Future<Life> live(AppDatabase db, DateTime until) async {
             scope: scope,
             amountCents: cents,
             accountId: account ?? chk,
-            categoryId: Value(cat == null ? null : seedId('cat:$cat')),
+            categoryId: Value(cat == null ? null : seedId('cat:${starterKey(cat)}')),
             note: Value(note),
             frequency: f,
             anchorDate: anchor,
@@ -94,7 +95,7 @@ Future<Life> live(AppDatabase db, DateTime until) async {
     scope: Scope.household,
     cat: 'Rent',
   );
-  life.gym = await ruleOf('Gym', TxType.expense, 1500, '2026-01-05', Frequency.weekly, cat: 'Fitness');
+  life.gym = await ruleOf('Gym', TxType.expense, 1500, '2026-01-05', Frequency.weekly, cat: 'Personal Care');
   life.generator = await ruleOf(
     'Generator',
     TxType.expense,
@@ -132,7 +133,7 @@ Future<Life> live(AppDatabase db, DateTime until) async {
       );
     }
     if (day == '2026-07-01') {
-      await (db.update(db.categories)..where((c) => c.id.equals(seedId('cat:Fitness')))).write(
+      await (db.update(db.categories)..where((c) => c.id.equals(seedId('cat:p:Other')))).write(
         const CategoriesCompanion(archived: Value(true)),
       );
     }
@@ -146,16 +147,16 @@ Future<Life> live(AppDatabase db, DateTime until) async {
             scope: scope,
             amountCents: cents,
             accountId: account ?? cash,
-            categoryId: Value(seedId('cat:$cat')),
+            categoryId: Value(seedId('cat:${starterKey(cat)}')),
             occurredOn: day,
             tags: Value(tags),
           ),
         );
-    if (rnd.nextDouble() < 0.6) await spend(350 + rnd.nextInt(300), 'Coffee');
+    if (rnd.nextDouble() < 0.6) await spend(350 + rnd.nextInt(300), 'Food & Outings');
     if (d.day % 4 == 0) await spend(4000 + rnd.nextInt(6000), 'Groceries', account: chk, scope: Scope.household);
-    if (rnd.nextDouble() < 0.2) await spend((rnd.nextInt(6) + 2) * 5000000, 'Transport', account: life.lbp);
-    if (d.day == 9) await spend(22000, 'Education', account: chk, scope: Scope.household, tags: ',@karim,');
-    if (day == '2026-03-18') await spend(189900, 'Shopping', account: life.card);
+    if (rnd.nextDouble() < 0.2) await spend((rnd.nextInt(6) + 2) * 5000000, 'Transportation', account: life.lbp);
+    if (d.day == 9) await spend(22000, 'Groceries', account: chk, scope: Scope.household, tags: ',@karim,');
+    if (day == '2026-03-18') await spend(189900, 'Learning & Tech', account: life.card);
     // Dollars changed into pounds at the start of each month.
     if (d.day == 3) {
       await ledger.addTransaction(
@@ -299,7 +300,8 @@ void main() {
         }
         await h.go('/home');
         expect(
-          find.textContaining(Day.monthYear(at).toUpperCase()),
+          // Home's title is this month's name.
+          find.textContaining(Day.monthYear(at).split(' ').first, findRichText: true),
           findsOneWidget,
           reason: 'Home shows ${Day.monthYear(at)}',
         );
@@ -340,12 +342,16 @@ void main() {
             ),
       );
       await h.go('/home');
-      expect(find.textContaining('OCTOBER 2026'), findsOneWidget);
+      expect(find.textContaining('October', findRichText: true), findsOneWidget);
       // Midnight passes with the window open.
       now = DateTime(2026, 11, 1, 0, 3);
       await tester.pump(const Duration(minutes: 2));
       await h.settle();
-      expect(find.textContaining('NOVEMBER 2026'), findsOneWidget, reason: 'Home rolled into the new month');
+      expect(
+        find.textContaining('November', findRichText: true),
+        findsOneWidget,
+        reason: 'Home rolled into the new month',
+      );
       expect(
         await count(h, "SELECT COUNT(*) AS n FROM transactions WHERE note = 'Rent'"),
         1,

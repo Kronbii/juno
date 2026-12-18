@@ -1,7 +1,10 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:juno/core/build_info.dart';
 import 'package:juno/core/db/demo.dart';
 import 'package:juno/core/lock/app_lock.dart';
 import 'package:juno/core/notify/reminder_runner.dart';
@@ -33,8 +36,7 @@ class SettingsScreen extends ConsumerWidget {
     };
 
     return JScreen(
-      eyebrow: '05 — Settings',
-      title: 'Make it *yours*',
+      title: 'Settings',
       slivers: [
         SliverList.list(
           children: [
@@ -51,7 +53,7 @@ class SettingsScreen extends ConsumerWidget {
                 JSettingRow(
                   icon: Icons.category_outlined,
                   title: 'Categories',
-                  subtitle: 'Names, icons, colours, default scope',
+                  subtitle: 'Your personal and household lists',
                   value: '$categories',
                   onTap: () => context.go('/settings/categories'),
                 ),
@@ -70,17 +72,19 @@ class SettingsScreen extends ConsumerWidget {
                 ),
               ],
             ),
-            const JSectionLabel('iPhone'),
-            JGroup(
-              children: [
-                JSettingRow(
-                  icon: Icons.touch_app_outlined,
-                  title: 'Back Tap quick add',
-                  subtitle: 'Double-tap the back of your phone to log an expense',
-                  onTap: () => context.go('/settings/back-tap'),
-                ),
-              ],
-            ),
+            if (Platform.isIOS) ...[
+              const JSectionLabel('iPhone'),
+              JGroup(
+                children: [
+                  JSettingRow(
+                    icon: Icons.touch_app_outlined,
+                    title: 'Back Tap quick add',
+                    subtitle: 'Double-tap the back of your phone to log an expense',
+                    onTap: () => context.go('/settings/back-tap'),
+                  ),
+                ],
+              ),
+            ],
             const JSectionLabel('Privacy & alerts'),
             JGroup(
               children: [
@@ -175,10 +179,8 @@ class SettingsScreen extends ConsumerWidget {
                 children: [
                   const JWordmark(size: 40),
                   const SizedBox(height: 8),
-                  Text(
-                    'PERSONAL & HOUSEHOLD · USD',
-                    style: JType.microLabel.copyWith(color: c.inkFaint, letterSpacing: 1.8),
-                  ),
+                  // Which build this is: the phone and the laptop can drift.
+                  Text(buildLabel(), style: JType.body.copyWith(fontSize: 12, color: c.inkFaint)),
                 ],
               ),
             ),

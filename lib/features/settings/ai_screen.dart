@@ -105,6 +105,13 @@ class _AiScreenState extends ConsumerState<AiScreen> {
                         style: JType.chipLabel.copyWith(color: c.inkMuted),
                       ),
                     ],
+                    if (ai.lastError case final e?) ...[
+                      const SizedBox(height: JSpace.md),
+                      Text(
+                        'Last request failed: $e',
+                        style: JType.body.copyWith(fontSize: 13, color: c.expense),
+                      ),
+                    ],
                     if (!cloudReady) ...[
                       const SizedBox(height: JSpace.md),
                       JButton(label: 'Cloud sync', dense: true, onPressed: () => context.go('/settings/sync')),

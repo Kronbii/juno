@@ -6,11 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:juno/app/router.dart';
 import 'package:juno/core/db/backups.dart';
+import 'package:juno/core/db/category_restructure.dart';
 import 'package:juno/core/db/housekeeping.dart';
 import 'package:juno/core/deeplink/deep_link_handler.dart';
 import 'package:juno/core/ios/intent_inbox.dart';
 import 'package:juno/core/lock/app_lock.dart';
 import 'package:juno/core/notify/reminder_runner.dart';
+import 'package:juno/core/platform/background_time.dart';
 import 'package:juno/core/providers.dart';
 import 'package:juno/core/sync/sync_engine.dart';
 import 'package:juno/core/toast.dart';
@@ -52,9 +54,19 @@ class _JunoAppState extends ConsumerState<JunoApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  bool _flushing = false;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _inFront = state == AppLifecycleState.resumed;
+    if ((state == AppLifecycleState.hidden || state == AppLifecycleState.paused) && !_flushing) {
+      // Leaving the screen: push what's waiting now, with a little time
+      // from iOS to finish, instead of on the next open.
+      _flushing = true;
+      unawaited(
+        BackgroundTime.run(() => ref.read(syncEngineProvider.notifier).flush()).whenComplete(() => _flushing = false),
+      );
+    }
     if (state == AppLifecycleState.resumed) {
       // Back after a while: the date may have moved on — if it did, the
       // new-day listener below does the foreground work.
@@ -101,36 +113,51 @@ class _JunoAppState extends ConsumerState<JunoApp> with WidgetsBindingObserver {
     }
   }
 
-  /// Catch up with other devices, then post due recurring entries — from the
-  /// latest copy of each rule, so a phone opened after weeks doesn't post
-  /// bills deleted or changed elsewhere — then share them.
+  /// Runs one foreground step; a failure is logged and the rest carry on.
+  /// (One bad inbox item used to stop the sync and every chore after it.)
+  Future<void> _step(String name, Future<void> Function() work) async {
+    try {
+      await work();
+    } on Object catch (e, st) {
+      debugPrint('Foreground step "$name" failed: $e\n$st');
+    }
+  }
+
+  /// Phone entries first, then catch up with other devices, then post due
+  /// recurring entries from the latest copy of each rule (a phone opened
+  /// after weeks doesn't post bills deleted or changed elsewhere), then the
+  /// chores. Each step stands alone.
   Future<void> _foregroundOnce() async {
     final db = ref.read(databaseProvider);
-    // Entries logged from Siri/Shortcuts/widgets while Juno was closed.
-    final imported = await IntentInbox.drain(db);
-    if (imported > 0) showToast('Added $imported entr${imported == 1 ? 'y' : 'ies'} logged from Shortcuts');
-    await IntentInbox.publishCatalog(db);
-    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
-      try {
-        await Backups(db).snapshotIfDue();
-      } on Object {
-        // A failed backup must never block opening the app.
-      }
-    }
-    try {
-      await Housekeeping.runIfDue(db, ref.read(prefsProvider));
-    } on Object {
-      // Tidying is never worth blocking the app for.
-    }
     final sync = ref.read(syncEngineProvider.notifier);
-    await sync.syncNow();
-    if (await materializeRecurring(db) > 0) await sync.syncNow();
-    try {
-      await fileQuickEntries(db, ledger: ref.read(ledgerProvider), ai: ref.read(aiAssistProvider));
-    } on Object {
-      // Filing can wait for the next launch.
+    // Once: two scopes and the new lists, after a labelled backup.
+    await _step('categories', () async {
+      if (!await needsRestructure(db)) return;
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) await Backups(db).snapshot(label: 'before-categories');
+      final r = await restructureCategories(db);
+      if (r != null && r.entriesMoved + r.categoriesRenamed + r.categoriesCreated > 0) {
+        showToast('Categories updated to your new lists. A backup from before is in Settings → Backups.');
+      }
+    });
+    // Entries logged from Siri/Shortcuts/Back Tap while Juno was closed.
+    await _step('inbox', () async {
+      final imported = await IntentInbox.drain(db);
+      if (imported > 0) showToast('Added $imported entr${imported == 1 ? 'y' : 'ies'} logged from Shortcuts');
+    });
+    await _step('sync', sync.syncNow);
+    await _step('catalog', () => IntentInbox.publishCatalog(db));
+    await _step('recurring', () async {
+      if (await materializeRecurring(db) > 0) await sync.syncNow();
+    });
+    await _step(
+      'filing',
+      () => fileQuickEntries(db, ledger: ref.read(ledgerProvider), ai: ref.read(aiAssistProvider)),
+    );
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      await _step('backup', () => Backups(db).snapshotIfDue());
     }
-    await ref.read(reminderRunnerProvider.notifier).run();
+    await _step('housekeeping', () => Housekeeping.runIfDue(db, ref.read(prefsProvider)));
+    await _step('reminders', () => ref.read(reminderRunnerProvider.notifier).run());
   }
 
   @override

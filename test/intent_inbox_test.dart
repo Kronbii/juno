@@ -35,7 +35,7 @@ void main() {
     final row = (await inboxToEntry(item, categories: cats, accounts: accts, rates: const {}))!;
     expect(row.id.value, 'ab-12');
     expect(row.amountCents.value, 1250);
-    expect(row.categoryId.value, seedId('cat:Groceries'));
+    expect(row.categoryId.value, seedId('cat:h:Groceries'));
     expect(row.scope.value, Scope.household);
     expect(row.occurredOn.value, '2026-10-01');
     expect(row.note.value, 'Spinneys');

@@ -2,8 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:home_widget/home_widget.dart';
+import 'package:juno/core/db/category_restructure.dart' show starterNameFor;
 import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/ledger.dart';
 import 'package:juno/core/deeplink/quick_add.dart';
@@ -88,7 +89,8 @@ Future<TransactionsCompanion?> inboxToEntry(
     scope: switch (item.scope?.toLowerCase()) {
       'household' => Scope.household,
       'personal' => Scope.personal,
-      'other' => Scope.other,
+      // The retired third scope (Shortcuts made before): yours.
+      'other' => Scope.personal,
       _ => null,
     },
     type: switch (item.type?.toLowerCase()) {
@@ -105,6 +107,7 @@ Future<TransactionsCompanion?> inboxToEntry(
       categories: categories,
       memory: memory,
       hasLbpAccount: accounts.any((a) => a.currency == 'LBP'),
+      prefer: q.scope,
       // "yesterday" means the day before it was said, not before Juno opened.
       now: item.at == null ? null : (item.at!.isUtc ? item.at!.toLocal() : item.at!),
     );
@@ -162,7 +165,10 @@ abstract final class IntentInbox {
     await HomeWidget.setAppGroupId(appGroup);
     final items = parseInbox(await HomeWidget.getWidgetData<String>(inboxKey));
     if (items.isEmpty) return 0;
-    final added = await importItems(db, items);
+    final unfinished = <InboxItem>[];
+    final added = await importItems(db, items, onUnfinished: unfinished.add);
+    // Kept for you to finish (no amount, no account…), never dropped.
+    await keepUnfinished(db, unfinished);
     final handled = {for (final i in items) i.id};
     // Re-read before writing back: the intent may have appended meanwhile.
     final now = parseInbox(await HomeWidget.getWidgetData<String>(inboxKey));
@@ -178,29 +184,126 @@ abstract final class IntentInbox {
   }
 
   /// Adds [items] not already in the ledger. Returns how many were added.
-  @visibleForTesting
-  static Future<int> importItems(AppDatabase db, List<InboxItem> items) async {
+  /// Also used for items another device posted to the server inbox. An item
+  /// that can't become an entry (no amount, no account to put it in, a
+  /// currency with no rate) goes to [onUnfinished]; one bad item never stops
+  /// the rest.
+  static Future<int> importItems(
+    AppDatabase db,
+    List<InboxItem> items, {
+    void Function(InboxItem item)? onUnfinished,
+  }) async {
     final ledger = Ledger(db);
     final categories = await (db.select(db.categories)..where((c) => c.deletedAt.isNull())).get();
-    final accounts = await (db.select(
-      db.accounts,
-    )..where((a) => a.deletedAt.isNull() & a.archived.equals(false))).get();
+    // In your order, so "the first account" is the one you put first, not
+    // whichever happened to sync in first.
+    final accounts =
+        await (db.select(db.accounts)
+              ..where((a) => a.deletedAt.isNull() & a.archived.equals(false))
+              ..orderBy([(a) => OrderingTerm(expression: a.sort), (a) => OrderingTerm(expression: a.name)]))
+            .get();
     final rates = {'USD': 1.0, ...await ledger.rates()};
     final memory = await ledger.merchantCategoryMemory();
     var added = 0;
-    for (final item in items) {
+    for (final raw in items) {
       final exists = await (db.select(
         db.transactions,
-      )..where((t) => t.id.equals(item.id.toLowerCase()))).getSingleOrNull();
+      )..where((t) => t.id.equals(raw.id.toLowerCase()))).getSingleOrNull();
       if (exists != null) continue;
-      final row = await inboxToEntry(item, categories: categories, accounts: accounts, rates: rates, memory: memory);
-      if (row == null) continue;
-      final id = await ledger.addTransaction(row);
-      // Read from the sentence rather than chosen: the AI takes a second look.
-      if (item.category == null && row.categoryId.value != null) await ledger.markFiling(id, byAi: false);
-      added++;
+      final item = withKnownCategory(raw, categories);
+      try {
+        final row = await inboxToEntry(item, categories: categories, accounts: accounts, rates: rates, memory: memory);
+        if (row == null) {
+          onUnfinished?.call(raw);
+          continue;
+        }
+        final id = await ledger.addTransaction(row);
+        // Read from the sentence rather than chosen: the AI takes a second look.
+        if (item.category == null && row.categoryId.value != null) await ledger.markFiling(id, byAi: false);
+        added++;
+      } on Object {
+        onUnfinished?.call(raw);
+      }
     }
     return added;
+  }
+
+  /// A category named by an older Shortcut ("Coffee", "Utilities") that no
+  /// longer exists is read as the list category it became, or dropped so
+  /// the note decides (history, keywords, then the AI).
+  static InboxItem withKnownCategory(InboxItem item, List<Category> categories) {
+    final name = item.category?.trim();
+    if (name == null || name.isEmpty) return item;
+    bool exists(String n) => categories.any((c) => c.name.toLowerCase() == n.toLowerCase());
+    if (exists(name)) return item;
+    final mapped = starterNameFor(name);
+    return InboxItem(
+      id: item.id,
+      amount: item.amount,
+      currency: item.currency,
+      category: mapped != null && exists(mapped) ? mapped : null,
+      scope: item.scope,
+      type: item.type,
+      note: item.note ?? (mapped == null ? name : null),
+      text: item.text,
+      at: item.at,
+    );
+  }
+
+  static const _unfinishedKey = 'inbox.unfinished';
+
+  /// Remembers items that couldn't become entries, for you to finish.
+  static Future<void> keepUnfinished(AppDatabase db, List<InboxItem> items) async {
+    if (items.isEmpty) return;
+    final known = parseInbox(await db.meta(_unfinishedKey));
+    final ids = {for (final i in known) i.id.toLowerCase()};
+    final all = [
+      ...known,
+      for (final i in items)
+        if (ids.add(i.id.toLowerCase())) i,
+    ];
+    await db.setMeta(_unfinishedKey, jsonEncode([for (final i in all) _toJson(i)]));
+  }
+
+  /// Back Tap entries still waiting for you: those not yet logged (here or
+  /// on another device, under the same id) and not dismissed.
+  static Stream<List<InboxItem>> watchUnfinished(AppDatabase db) => db
+      .customSelect(
+        'SELECT value FROM local_meta WHERE key = ?',
+        variables: [Variable.withString(_unfinishedKey)],
+        readsFrom: {db.localMeta, db.transactions},
+      )
+      .watch()
+      .asyncMap((rows) async {
+        final items = parseInbox(rows.firstOrNull?.read<String>('value'));
+        if (items.isEmpty) return const <InboxItem>[];
+        final logged = {
+          for (final r
+              in await db
+                  .customSelect(
+                    'SELECT id FROM transactions WHERE id IN (${List.filled(items.length, '?').join(',')})',
+                    variables: [for (final i in items) Variable.withString(i.id.toLowerCase())],
+                  )
+                  .get())
+            r.read<String>('id'),
+        };
+        return [
+          for (final i in items)
+            if (!logged.contains(i.id.toLowerCase())) i,
+        ];
+      });
+
+  /// Forgets an unfinished item (logged by hand, or not wanted).
+  static Future<void> dismissUnfinished(AppDatabase db, String id) async {
+    final rest = [
+      for (final i in parseInbox(await db.meta(_unfinishedKey)))
+        if (i.id.toLowerCase() != id.toLowerCase()) i,
+    ];
+    if (rest.isEmpty) {
+      await db.clearMeta(_unfinishedKey);
+    } else {
+      await db.setMeta(_unfinishedKey, jsonEncode([for (final i in rest) _toJson(i)]));
+    }
   }
 
   /// Publishes names the App Intent can offer (Siri's category picker).
@@ -219,7 +322,7 @@ abstract final class IntentInbox {
       catalogKey,
       jsonEncode({
         'categories': [
-          for (final c in categories) {'name': c.name, 'kind': c.kind.name, 'scope': c.defaultScope.name},
+          for (final c in categories) {'name': c.name, 'kind': c.kind.name, 'scope': c.scope.name},
         ],
         'currencies': {for (final a in accounts) a.currency}.toList(),
       }),

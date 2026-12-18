@@ -60,6 +60,7 @@ class TxQuery {
     this.search,
     this.tag,
     this.limit,
+    this.uncategorised = false,
   });
 
   /// Inclusive `YYYY-MM-DD` bounds.
@@ -74,6 +75,9 @@ class TxQuery {
   /// A single normalised tag.
   final String? tag;
   final int? limit;
+
+  /// Only income and spending nobody has filed yet.
+  final bool uncategorised;
 
   TxQuery copyWith({
     String? from,
@@ -101,6 +105,7 @@ class TxQuery {
     search: search ?? this.search,
     tag: clearTag ? null : tag ?? this.tag,
     limit: limit ?? this.limit,
+    uncategorised: uncategorised,
   );
 
   @override
@@ -114,7 +119,8 @@ class TxQuery {
       other.accountId == accountId &&
       other.search == search &&
       other.tag == tag &&
-      other.limit == limit;
+      other.limit == limit &&
+      other.uncategorised == uncategorised;
 
   @override
   int get hashCode => Object.hash(
@@ -127,6 +133,7 @@ class TxQuery {
     search,
     tag,
     limit,
+    uncategorised,
   );
 
   static bool _setEq(Set<String>? a, Set<String>? b) =>
@@ -185,8 +192,11 @@ class Ledger {
     final parts = <Expression<bool>>[t.deletedAt.isNull()];
     if (f.from != null) parts.add(t.occurredOn.isBiggerOrEqualValue(f.from!));
     if (f.to != null) parts.add(t.occurredOn.isSmallerOrEqualValue(f.to!));
-    if (f.scope != null) parts.add(t.scope.equalsValue(f.scope));
+    // A scope narrows spending only: income and transfers are no one
+    // scope's, so a lens never hides the salary that pays for it.
+    if (f.scope != null) parts.add(t.type.equalsValue(TxType.expense).not() | t.scope.equalsValue(f.scope));
     if (f.type != null) parts.add(t.type.equalsValue(f.type));
+    if (f.uncategorised) parts.add(t.categoryId.isNull() & t.type.equalsValue(TxType.transfer).not());
     if (f.categoryIds != null && f.categoryIds!.isNotEmpty) parts.add(t.categoryId.isIn(f.categoryIds!));
     if (f.accountId != null) parts.add(t.accountId.equals(f.accountId!) | t.toAccountId.equals(f.accountId!));
     final s = f.search?.trim().toLowerCase();
@@ -413,9 +423,31 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     return out;
   }
 
+  /// An expense always has its category's scope. A category chosen with the
+  /// write decides the scope; a scope changed on its own leaves a category
+  /// of another scope behind (the entry becomes uncategorised). [cur] is the
+  /// row being edited.
+  static Future<TransactionsCompanion> fileScope(
+    AppDatabase db,
+    TransactionsCompanion tx, {
+    Transaction? cur,
+  }) async {
+    final type = tx.type.present ? tx.type.value : cur?.type;
+    final categoryId = tx.categoryId.present ? tx.categoryId.value : cur?.categoryId;
+    if (type != TxType.expense || categoryId == null) return tx;
+    final cat = await (db.select(db.categories)..where((c) => c.id.equals(categoryId))).getSingleOrNull();
+    if (cat == null || cat.kind != CategoryKind.expense) return tx;
+    final scope = tx.scope.present ? tx.scope.value : cur?.scope;
+    if (scope == cat.scope) return tx;
+    final picked = tx.categoryId.present && (cur == null || cur.categoryId != categoryId);
+    return picked || !tx.scope.present
+        ? tx.copyWith(scope: Value(cat.scope))
+        : tx.copyWith(categoryId: const Value(null));
+  }
+
   Future<String> addTransaction(TransactionsCompanion tx) async {
     final id = tx.id.present ? tx.id.value : newId();
-    await db.into(db.transactions).insert((await price(db, tx)).copyWith(id: Value(id)));
+    await db.into(db.transactions).insert((await price(db, await fileScope(db, tx))).copyWith(id: Value(id)));
     _wrote();
     return id;
   }
@@ -450,13 +482,14 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     );
   }
 
-  Future<void> updateTransaction(String id, TransactionsCompanion patch) async {
-    var p = patch;
+  Future<void> updateTransaction(String id, TransactionsCompanion edit) async {
     // Re-price only when the money or the accounts actually changed — the
     // entry sheet sends every field back, and re-pricing an untouched LBP
     // entry at today's rate would silently rewrite past USD totals.
     final cur = await (db.select(db.transactions)..where((t) => t.id.equals(id))).getSingle();
-    await _remember(cur, patch.deletedAt.present && patch.deletedAt.value != null ? 'delete' : 'edit');
+    await _remember(cur, edit.deletedAt.present && edit.deletedAt.value != null ? 'delete' : 'edit');
+    final patch = await fileScope(db, edit, cur: cur);
+    TransactionsCompanion p;
     bool changed<T>(Value<T> v, T now) => v.present && v.value != now;
     if (changed(patch.amountCents, cur.amountCents) ||
         changed(patch.accountId, cur.accountId) ||
@@ -511,13 +544,17 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
         final last = i == parts.length - 1;
         final partBase = base == null ? null : (last ? baseLeft : (base * cents / t.amountCents).round());
         if (partBase != null) baseLeft -= partBase;
-        final fields = TransactionsCompanion(
-          categoryId: Value(cat),
-          scope: Value(scope),
-          amountCents: Value(cents),
-          currency: Value(t.currency),
-          baseCents: Value(partBase),
-          splitGroup: Value(group),
+        final fields = await fileScope(
+          db,
+          TransactionsCompanion(
+            type: Value(t.type),
+            categoryId: Value(cat),
+            scope: Value(scope),
+            amountCents: Value(cents),
+            currency: Value(t.currency),
+            baseCents: Value(partBase),
+            splitGroup: Value(group),
+          ),
         );
         if (i == 0) {
           await _remember(t, 'edit');
@@ -599,13 +636,57 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     _wrote();
   }
 
+  /// Saves a category. Moving a spending category to another scope moves
+  /// everything filed in it there too: its entries, bills and budget.
   Future<String> upsertCategory(CategoriesCompanion c) async {
     final id = c.id.present ? c.id.value : newId();
-    await db
-        .into(db.categories)
-        .insertOnConflictUpdate(
-          c.copyWith(id: Value(id), updatedAt: Value(await _stamp('categories', id)), dirty: const Value(true)),
+    await db.transaction(() async {
+      final before = await (db.select(db.categories)..where((x) => x.id.equals(id))).getSingleOrNull();
+      await db
+          .into(db.categories)
+          .insertOnConflictUpdate(
+            c.copyWith(id: Value(id), updatedAt: Value(await _stamp('categories', id)), dirty: const Value(true)),
+          );
+      if (before == null || before.kind != CategoryKind.expense || !c.scope.present || c.scope.value == before.scope) {
+        return;
+      }
+      final scope = c.scope.value;
+      for (final t in await (db.select(
+        db.transactions,
+      )..where((t) => t.categoryId.equals(id) & t.scope.equalsValue(scope).not())).get()) {
+        await _remember(t, 'edit');
+        await (db.update(db.transactions)..where((x) => x.id.equals(t.id))).write(
+          TransactionsCompanion(
+            scope: Value(scope),
+            updatedAt: Value(await _stamp('transactions', t.id)),
+            dirty: const Value(true),
+          ),
         );
+      }
+      for (final r in await (db.select(
+        db.recurringRules,
+      )..where((r) => r.categoryId.equals(id) & r.scope.equalsValue(scope).not())).get()) {
+        await (db.update(db.recurringRules)..where((x) => x.id.equals(r.id))).write(
+          RecurringRulesCompanion(
+            scope: Value(scope),
+            updatedAt: Value(await _stamp('recurring_rules', r.id)),
+            dirty: const Value(true),
+          ),
+        );
+      }
+      for (final b in await (db.select(
+        db.budgets,
+      )..where((b) => b.categoryId.equals(id) & b.deletedAt.isNull())).get()) {
+        if (b.scope == scope) continue;
+        await (db.update(db.budgets)..where((x) => x.id.equals(b.id))).write(
+          BudgetsCompanion(
+            scope: Value(scope),
+            updatedAt: Value(await _stamp('budgets', b.id)),
+            dirty: const Value(true),
+          ),
+        );
+      }
+    });
     _wrote();
     return id;
   }
@@ -635,6 +716,10 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
   /// it hears of the deletion are moved too (see [remapMergedCategories]).
   Future<void> deleteCategory(String id, {required String intoId}) async {
     if (id == intoId) throw ArgumentError('A category cannot be merged into itself');
+    final pair = await (db.select(db.categories)..where((c) => c.id.isIn([id, intoId]))).get();
+    if (pair.length == 2 && pair[0].kind == CategoryKind.expense && pair[0].scope != pair[1].scope) {
+      throw ArgumentError('Spending can only move to a category of the same scope');
+    }
     await db.transaction(() async {
       await _moveCategoryRows(id, intoId);
       final budgets = await (db.select(db.budgets)..where((b) => b.deletedAt.isNull())).get();
@@ -727,7 +812,17 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     var moved = 0;
     await db.transaction(() async {
       for (final m in merges) {
-        moved += await _moveCategoryRows(m.key.substring('category.merged.'.length), m.value);
+        final from = m.key.substring('category.merged.'.length);
+        // Brought back since (a restored backup, a revived starter): its
+        // entries are meant to be there; forget the merge.
+        final back = await (db.select(
+          db.categories,
+        )..where((c) => c.id.equals(from) & c.deletedAt.isNull())).getSingleOrNull();
+        if (back != null) {
+          await db.clearMeta(m.key);
+          continue;
+        }
+        moved += await _moveCategoryRows(from, m.value);
       }
     });
     if (moved > 0) _wrote();
@@ -738,8 +833,14 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
 
   Stream<List<Budget>> watchBudgets() => (db.select(db.budgets)..where((b) => b.deletedAt.isNull())).watch();
 
-  Future<String> upsertBudget(BudgetsCompanion b) async {
-    final id = b.id.present ? b.id.value : newId();
+  Future<String> upsertBudget(BudgetsCompanion budget) async {
+    final id = budget.id.present ? budget.id.value : newId();
+    var b = budget;
+    // A category budget is for that category's scope.
+    if (b.categoryId.present && b.categoryId.value != null) {
+      final cat = await (db.select(db.categories)..where((c) => c.id.equals(b.categoryId.value!))).getSingleOrNull();
+      if (cat != null && cat.kind == CategoryKind.expense) b = b.copyWith(scope: Value(cat.scope));
+    }
     await db
         .into(db.budgets)
         .insertOnConflictUpdate(
@@ -791,10 +892,25 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     return id;
   }
 
+  /// Deletes a goal and its deposits and withdrawals, so nothing still
+  /// counts them (Month in review's "into goals" did).
   Future<void> deleteGoal(String id) async {
-    await (db.update(db.goals)..where((g) => g.id.equals(id))).write(
-      GoalsCompanion(deletedAt: Value(_now), updatedAt: Value(await _stamp('goals', id)), dirty: const Value(true)),
-    );
+    await db.transaction(() async {
+      await (db.update(db.goals)..where((g) => g.id.equals(id))).write(
+        GoalsCompanion(deletedAt: Value(_now), updatedAt: Value(await _stamp('goals', id)), dirty: const Value(true)),
+      );
+      for (final c in await (db.select(
+        db.goalContributions,
+      )..where((c) => c.goalId.equals(id) & c.deletedAt.isNull())).get()) {
+        await (db.update(db.goalContributions)..where((x) => x.id.equals(c.id))).write(
+          GoalContributionsCompanion(
+            deletedAt: Value(_now),
+            updatedAt: Value(await _stamp('goal_contributions', c.id)),
+            dirty: const Value(true),
+          ),
+        );
+      }
+    });
     _wrote();
   }
 
@@ -831,8 +947,14 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
             ..orderBy([(r) => OrderingTerm(expression: r.nextDue)]))
           .watch();
 
-  Future<String> upsertRecurring(RecurringRulesCompanion r) async {
-    final id = r.id.present ? r.id.value : newId();
+  Future<String> upsertRecurring(RecurringRulesCompanion rule) async {
+    final id = rule.id.present ? rule.id.value : newId();
+    var r = rule;
+    // A bill posts expenses: like them, it has its category's scope.
+    if (r.type.present && r.type.value == TxType.expense && r.categoryId.present && r.categoryId.value != null) {
+      final cat = await (db.select(db.categories)..where((c) => c.id.equals(r.categoryId.value!))).getSingleOrNull();
+      if (cat != null && cat.kind == CategoryKind.expense) r = r.copyWith(scope: Value(cat.scope));
+    }
     await db
         .into(db.recurringRules)
         .insertOnConflictUpdate(
@@ -891,7 +1013,7 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
         final counts = <String, int>{};
         for (final r in rows) {
           for (final t in r.read<String>('tags').split(',')) {
-            if (t.isNotEmpty) counts[t] = (counts[t] ?? 0) + 1;
+            if (t.isNotEmpty && !EntryTags.isInternal(t)) counts[t] = (counts[t] ?? 0) + 1;
           }
         }
         return counts.entries.map((e) => (e.key, e.value)).toList()..sort((a, b) => b.$2.compareTo(a.$2));
@@ -992,7 +1114,7 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
           );
       final priced = [
         for (final r in rows)
-          await price(db, r.copyWith(importBatchId: Value(batchId))).then(
+          await price(db, await fileScope(db, r.copyWith(importBatchId: Value(batchId)))).then(
             (p) => perUsd == null || perUsd <= 0 || !p.currency.present || p.currency.value == baseCurrency
                 ? p
                 : p.copyWith(baseCents: Value((p.amountCents.value / perUsd).round())),
@@ -1050,6 +1172,17 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     }
     return n;
   }
+
+  /// Entries waiting to reach the cloud: changed here and not pushed yet.
+  /// Seeded defaults don't count (they hold nothing of yours), and neither
+  /// do automatic bill postings (another device posts the same ones).
+  Stream<int> watchWaitingEntries() => db
+      .customSelect(
+        "SELECT COUNT(*) AS n FROM transactions WHERE dirty = 1 AND julianday(updated_at) >= julianday('2001-01-01')",
+        readsFrom: {db.transactions},
+      )
+      .watchSingle()
+      .map((r) => r.read<int>('n'));
 
   /// Wipes every local row (used by "Reset local data").
   Future<void> wipe() async {

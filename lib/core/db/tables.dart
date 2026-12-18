@@ -9,10 +9,17 @@ String newId() => _uuid.v7();
 
 enum TxType { expense, income, transfer }
 
-/// Whose money it is. Every transaction belongs to exactly one scope.
-/// Who an entry is for: you, the household, or anything else (work,
-/// reimbursable, gifts to others…).
+/// Whose money it is: yours, or the household's. Every expense belongs to
+/// exactly one scope.
+///
+/// `other` was a third scope for a while (gifts to others, work). It is
+/// kept only so rows written by older builds still read; the category
+/// restructure moves them to personal and nothing new is ever saved with
+/// it. Screens offer [userScopes].
 enum Scope { personal, household, other }
+
+/// The scopes anyone picks or filters by.
+const userScopes = [Scope.personal, Scope.household];
 
 enum AccountKind { cash, checking, savings, credit }
 
@@ -58,8 +65,12 @@ class Categories extends Table with SyncColumns {
   IntColumn get colorIndex => integer()();
   TextColumn get kind => textEnum<CategoryKind>()();
 
-  /// Scope new entries in this category start in (Groceries → household).
-  TextColumn get defaultScope => textEnum<Scope>().withDefault(const Constant('personal'))();
+  /// Whose spending this category is: every expense filed under it has this
+  /// scope (Rent is household, Dates personal). Two scopes can each have a
+  /// category of the same name; they are separate buckets. Meaningless for
+  /// income. Stored as `default_scope`, its name from when it was only a
+  /// hint, so older app versions keep syncing.
+  TextColumn get scope => textEnum<Scope>().named('default_scope').withDefault(const Constant('personal'))();
   IntColumn get sort => integer().withDefault(const Constant(0))();
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
 }
@@ -72,6 +83,8 @@ class Categories extends Table with SyncColumns {
 @TableIndex(name: 'tx_to_account', columns: {#toAccountId})
 // Sync's split check looks parts up by group on every run.
 @TableIndex(name: 'tx_split', columns: {#splitGroup})
+// Category moves and merges look entries up by category after every sync.
+@TableIndex(name: 'tx_category', columns: {#categoryId})
 class Transactions extends Table with SyncColumns {
   TextColumn get type => textEnum<TxType>()();
   TextColumn get scope => textEnum<Scope>()();
