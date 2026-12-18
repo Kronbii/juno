@@ -64,7 +64,12 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
     }
     final current = ref.watch(txQueryProvider(TxQuery(from: from, to: to, scope: lens))).value;
     final previous = ref.watch(txQueryProvider(TxQuery(from: prevFrom, to: prevTo, scope: lens))).value;
-    final budgets = ref.watch(budgetsProvider).value ?? const <Budget>[];
+    // Under a lens, only that scope's budgets: one scope's spending can't
+    // judge an overall limit (it always looked "kept").
+    final budgets = [
+      for (final b in ref.watch(budgetsProvider).value ?? const <Budget>[])
+        if (lens == null || b.scope == lens) b,
+    ];
     final contribs = ref.watch(_contribProvider((from, to))).value ?? const <GoalContribution>[];
     final names = ref.watch(categoryLabelsProvider);
 

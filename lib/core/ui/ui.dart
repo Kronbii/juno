@@ -1,3 +1,4 @@
+export 'components/j_confirm.dart';
 export 'components/j_controls.dart';
 export 'components/j_cursor.dart';
 export 'components/j_nav.dart';

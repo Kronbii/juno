@@ -245,6 +245,7 @@ class _BudgetFormState extends ConsumerState<_BudgetForm> {
                 kind: JButtonKind.secondary,
                 accent: JAccent.expense,
                 onPressed: () async {
+                  if (!await confirmDelete(context, what: 'this budget')) return;
                   await ledger.deleteBudget(widget.budget!.id);
                   if (context.mounted) Navigator.of(context).pop();
                 },
@@ -371,6 +372,13 @@ class _GoalFormState extends ConsumerState<_GoalForm> {
                 kind: JButtonKind.secondary,
                 accent: JAccent.expense,
                 onPressed: () async {
+                  if (!await confirmDelete(
+                    context,
+                    what: 'this goal',
+                    detail: 'Its deposits and withdrawals go with it.',
+                  )) {
+                    return;
+                  }
                   await ledger.deleteGoal(widget.goal!.id);
                   if (context.mounted) Navigator.of(context).pop();
                 },
@@ -656,6 +664,13 @@ class _RecurringFormState extends ConsumerState<_RecurringForm> {
                 kind: JButtonKind.secondary,
                 accent: JAccent.expense,
                 onPressed: () async {
+                  if (!await confirmDelete(
+                    context,
+                    what: 'this recurring entry',
+                    detail: 'Entries it already posted stay; no new ones are added.',
+                  )) {
+                    return;
+                  }
                   await ledger.deleteRecurring(widget.rule!.id);
                   if (context.mounted) Navigator.of(context).pop();
                 },

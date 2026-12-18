@@ -892,10 +892,25 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     return id;
   }
 
+  /// Deletes a goal and its deposits and withdrawals, so nothing still
+  /// counts them (Month in review's "into goals" did).
   Future<void> deleteGoal(String id) async {
-    await (db.update(db.goals)..where((g) => g.id.equals(id))).write(
-      GoalsCompanion(deletedAt: Value(_now), updatedAt: Value(await _stamp('goals', id)), dirty: const Value(true)),
-    );
+    await db.transaction(() async {
+      await (db.update(db.goals)..where((g) => g.id.equals(id))).write(
+        GoalsCompanion(deletedAt: Value(_now), updatedAt: Value(await _stamp('goals', id)), dirty: const Value(true)),
+      );
+      for (final c in await (db.select(
+        db.goalContributions,
+      )..where((c) => c.goalId.equals(id) & c.deletedAt.isNull())).get()) {
+        await (db.update(db.goalContributions)..where((x) => x.id.equals(c.id))).write(
+          GoalContributionsCompanion(
+            deletedAt: Value(_now),
+            updatedAt: Value(await _stamp('goal_contributions', c.id)),
+            dirty: const Value(true),
+          ),
+        );
+      }
+    });
     _wrote();
   }
 

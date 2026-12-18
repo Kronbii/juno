@@ -36,8 +36,7 @@ class _PlanScreenState extends ConsumerState<PlanScreen> {
       PlanTab.recurring || PlanTab.cashFlow => ('New recurring', () => editRecurring(context)),
     };
     return JScreen(
-      eyebrow: '04 — Plan',
-      title: 'Spend on *purpose*',
+      title: 'Plan',
       actions: [JIconButton(icon: Icons.add_rounded, tooltip: label, onPressed: onAdd)],
       header: JSegmentBar<PlanTab>(
         segments: const {
