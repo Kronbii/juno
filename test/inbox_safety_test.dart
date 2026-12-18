@@ -63,7 +63,7 @@ void main() {
       ('h', 'Cash', 'cash', 1),
     ]) {
       await db.customStatement(
-        "INSERT INTO accounts (id, created_at, updated_at, dirty, name, kind, opening_balance_cents, currency, archived, sort) "
+        'INSERT INTO accounts (id, created_at, updated_at, dirty, name, kind, opening_balance_cents, currency, archived, sort) '
         "VALUES (?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 0, ?, ?, 0, 'USD', 0, ?)",
         [id, name, kind, sort],
       );
