@@ -1,17 +1,21 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show SocketException;
 
 import 'package:clock/clock.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:juno/core/ai/assist.dart';
 import 'package:juno/core/attachments/attachment_store.dart';
 import 'package:juno/core/db/category_restructure.dart';
 import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/ledger.dart';
 import 'package:juno/core/db/seed.dart';
+import 'package:juno/core/ios/intent_inbox.dart';
 import 'package:juno/core/money.dart';
 import 'package:juno/core/providers.dart';
+import 'package:juno/core/sync/server_inbox.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Supabase project, passed at build time:
@@ -571,12 +575,15 @@ class SyncEngine extends Notifier<SyncStatus> {
         final db = ref.read(databaseProvider);
         final core = SyncCore(db, SupabaseRemote());
         await core.run().timeout(runTimeout);
+        // Back Tap entries the phone posted straight to the server.
+        if (await _drainServerInbox(db) > 0) _again = true;
         await AttachmentStore(Ledger(db)).sync(Supabase.instance.client).timeout(runTimeout);
         failures = core.failures;
         firstError = core.firstError;
         if (await Ledger(db).remapMergedCategories() > 0) _again = true;
       } while (_again && ++rounds < 3);
       if (failures == 0) {
+        await _shareUploadSecret();
         final now = clock.now();
         await ref.read(prefsProvider).setString(lastSuccessKey, now.toUtc().toIso8601String());
         state = state.copyWith(phase: SyncPhase.idle, lastSynced: now);
@@ -589,6 +596,56 @@ class SyncEngine extends Notifier<SyncStatus> {
       state = state.copyWith(phase: SyncPhase.error, message: describeSyncError(e, 1));
     } finally {
       _running = false;
+    }
+  }
+
+  /// Imports entries posted to the server inbox (by the phone's Back Tap
+  /// while Juno was closed). Ones that can't become entries are kept here
+  /// for you to finish, and taken off the server. Before the server side is
+  /// deployed this quietly does nothing. Returns how many were added.
+  Future<int> _drainServerInbox(AppDatabase db) async {
+    try {
+      final remote = SupabaseServerInboxRemote(Supabase.instance.client);
+      final unfinished = <InboxItem>[];
+      final added = await drainServerInbox(
+        db: db,
+        remote: remote,
+        onUnfiled: unfinished.addAll,
+      ).timeout(runTimeout);
+      if (unfinished.isNotEmpty) {
+        await IntentInbox.keepUnfinished(db, unfinished);
+        await remote.delete([for (final i in unfinished) i.id]).timeout(SyncCore.callTimeout);
+      }
+      return added;
+    } on Object {
+      return 0;
+    }
+  }
+
+  bool _uploadShared = false;
+
+  /// On the iPhone, gives Back Tap a secret of its own to post entries to
+  /// the server inbox, so they reach the laptop without opening Juno. Once
+  /// a launch; a failure (server side not deployed yet) is retried next
+  /// launch and Back Tap keeps waiting for Juno to open, as before.
+  Future<void> _shareUploadSecret() async {
+    if (_uploadShared || !IntentInbox.supported) return;
+    try {
+      final prefs = ref.read(prefsProvider);
+      await DeviceUploadSecret.ensureRegistered(
+        SupabaseServerInboxRemote(Supabase.instance.client),
+        prefs,
+        label: 'iPhone',
+      ).timeout(SyncCore.callTimeout);
+      final secret = await DeviceUploadSecret.secret(prefs);
+      await HomeWidget.setAppGroupId(IntentInbox.appGroup);
+      await HomeWidget.saveWidgetData<String>(
+        uploadConfigKey,
+        jsonEncode(uploadConfig(url: _url, anonKey: _anonKey, secret: secret)),
+      );
+      _uploadShared = true;
+    } on Object {
+      // Next launch.
     }
   }
 
@@ -649,7 +706,20 @@ class SyncEngine extends Notifier<SyncStatus> {
     }
   }
 
-  Future<void> signOut() => _auth.signOut();
+  Future<void> signOut() async {
+    // Back Tap stops posting to this account.
+    if (IntentInbox.supported) {
+      try {
+        await HomeWidget.setAppGroupId(IntentInbox.appGroup);
+        await HomeWidget.saveWidgetData<String>(uploadConfigKey, null);
+        await DeviceUploadSecret.forget(ref.read(prefsProvider));
+      } on Object {
+        // Signing out matters more.
+      }
+    }
+    _uploadShared = false;
+    await _auth.signOut();
+  }
 }
 
 final syncEngineProvider = NotifierProvider<SyncEngine, SyncStatus>(SyncEngine.new);
