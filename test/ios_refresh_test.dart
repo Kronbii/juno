@@ -39,8 +39,12 @@ final _now = _secondsAgo(Duration.zero);
 /// newest build is run [newest] (none when empty), and xtool fails its first
 /// [failures] installs, as it does while the phone is locked. Returns what the
 /// service told the user.
-List<String> _plugIn(Directory dir,
-    {required String newest, int failures = 0, Map<String, String> devices = const {'PHONE': 'iPhone'}}) {
+List<String> _plugIn(
+  Directory dir, {
+  required String newest,
+  int failures = 0,
+  Map<String, String> devices = const {'PHONE': 'iPhone'},
+}) {
   final bin = Directory('${dir.path}/bin')..createSync();
   void stub(String name, String body) {
     File('${bin.path}/$name').writeAsStringSync('#!/usr/bin/env bash\n$body\n');
@@ -135,7 +139,9 @@ void main() {
 
   test('a devices file picks the devices by UDID, so the iPad can be added', () {
     final dir = _layout({'Juno.ipa': 'x', 'run-id': '200\n', 'last-install': _now, 'devices': 'IPAD  # the iPad\n'});
-    expect(_plugIn(dir, newest: '200', devices: {'IPAD': 'iPad', 'PHONE': 'iPhone'}),
-        ['Phone connected, installing the new version…', 'Done. Juno is good for another 7 days.']);
+    expect(_plugIn(dir, newest: '200', devices: {'IPAD': 'iPad', 'PHONE': 'iPhone'}), [
+      'Phone connected, installing the new version…',
+      'Done. Juno is good for another 7 days.',
+    ]);
   });
 }

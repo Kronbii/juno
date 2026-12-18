@@ -7716,6 +7716,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'tx_split',
     'CREATE INDEX tx_split ON transactions (split_group)',
   );
+  late final Index txCategory = Index(
+    'tx_category',
+    'CREATE INDEX tx_category ON transactions (category_id)',
+  );
   late final Index historyTx = Index(
     'history_tx',
     'CREATE INDEX history_tx ON entry_history (transaction_id)',
@@ -7741,6 +7745,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     txAccountDay,
     txToAccount,
     txSplit,
+    txCategory,
     historyTx,
   ];
   @override

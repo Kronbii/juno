@@ -20,6 +20,7 @@ import 'package:juno/features/plan/recurrence.dart';
 import 'package:juno/features/settings/balance_check.dart';
 
 import 'support/harness.dart';
+import 'support/starter_keys.dart';
 
 /// What the simulated user did, for the invariants.
 class Life {
@@ -74,7 +75,7 @@ Future<Life> live(AppDatabase db, DateTime until) async {
             scope: scope,
             amountCents: cents,
             accountId: account ?? chk,
-            categoryId: Value(cat == null ? null : seedId('cat:$cat')),
+            categoryId: Value(cat == null ? null : seedId('cat:${starterKey(cat)}')),
             note: Value(note),
             frequency: f,
             anchorDate: anchor,
@@ -132,7 +133,7 @@ Future<Life> live(AppDatabase db, DateTime until) async {
       );
     }
     if (day == '2026-07-01') {
-      await (db.update(db.categories)..where((c) => c.id.equals(seedId('cat:Personal Care')))).write(
+      await (db.update(db.categories)..where((c) => c.id.equals(seedId('cat:p:Other')))).write(
         const CategoriesCompanion(archived: Value(true)),
       );
     }
@@ -146,7 +147,7 @@ Future<Life> live(AppDatabase db, DateTime until) async {
             scope: scope,
             amountCents: cents,
             accountId: account ?? cash,
-            categoryId: Value(seedId('cat:$cat')),
+            categoryId: Value(seedId('cat:${starterKey(cat)}')),
             occurredOn: day,
             tags: Value(tags),
           ),

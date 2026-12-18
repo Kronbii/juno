@@ -97,7 +97,7 @@ void main() {
           await devices[dev].customStatement('SELECT 1');
           await l.upsertCategory(
             CategoriesCompanion(
-              id: Value(seedId('cat:Dates')),
+              id: Value(seedId('cat:p:Dates')),
               name: Value('Dates ${rnd.nextInt(1000)}'),
               icon: const Value('heart'),
               colorIndex: const Value(4),

@@ -115,7 +115,7 @@ void main() {
 
     test('category spending is case-insensitive and split by month', () async {
       final r = await tools.run('category_spending', {'category': 'GROCER', 'from': '2026-07-01', 'to': '2026-08-31'});
-      expect(r['categories'], ['Groceries']);
+      expect(r['categories'], unorderedEquals(['Groceries · Personal', 'Groceries · Household']));
       final months = (r['by_month'] as List).cast<Map<String, dynamic>>();
       expect(months.map((m) => m['month']), ['2026-07', '2026-08']);
       expect(months.fold<num>(0, (s, m) => s + (m['spent'] as num)), closeTo(r['spent'] as num, 0.001));
@@ -220,8 +220,8 @@ void main() {
       expect(system['content'], contains('2026-09-18'));
       expect(system['content'], contains('Groceries'));
       // Categories by scope, so the model files Rent as household.
-      expect(system['content'], contains('Household categories: Rent, Electricity, Utilities, Groceries'));
-      expect(system['content'], contains('Other categories: Other.'));
+      expect(system['content'], contains('Household categories: Electricity, Maintenance, Rent, Groceries'));
+      expect(system['content'], isNot(contains('Other categories:')), reason: 'two scopes only');
     });
 
     test('a finished turn is folded: the next request carries no old lookups', () async {
@@ -309,8 +309,9 @@ void main() {
       expect(d.amountCents, 4000);
       expect(d.currency, 'USD');
       expect(d.accountId, seedId('acct:checking'), reason: 'first USD account');
-      expect(d.categoryId, seedId('cat:Groceries'));
-      expect(d.scope, Scope.household, reason: "the category's scope");
+      // Both scopes have Groceries: yours, unless the household is said.
+      expect(d.categoryId, seedId('cat:p:Groceries'));
+      expect(d.scope, Scope.personal, reason: "the category's scope");
       expect(d.day, '2026-09-18');
       expect(await sql('SELECT COUNT(*) n FROM transactions'), before);
       expect(tools.takeDrafts(), isEmpty, reason: 'taken once');
@@ -352,12 +353,12 @@ void main() {
     test("spending is in its category's scope; a scope picks between same-named categories", () async {
       await tools.run('draft_entry', {'amount': 600, 'category': 'rent', 'scope': 'personal'});
       final rent = tools.takeDrafts().single;
-      expect(rent.categoryId, seedId('cat:Rent'));
+      expect(rent.categoryId, seedId('cat:h:Rent'));
       expect(rent.scope, Scope.household, reason: 'Rent is household, whatever the model says');
       await tools.run('draft_entry', {'amount': 10, 'category': 'subscriptions', 'scope': 'household'});
-      expect(tools.takeDrafts().single.categoryId, seedId('cat:household:Subscriptions'));
+      expect(tools.takeDrafts().single.categoryId, seedId('cat:h:Subscriptions'));
       await tools.run('draft_entry', {'amount': 10, 'category': 'subscriptions', 'scope': 'personal'});
-      expect(tools.takeDrafts().single.categoryId, seedId('cat:Subscriptions'));
+      expect(tools.takeDrafts().single.categoryId, seedId('cat:p:Subscriptions'));
     });
 
     test('an income category is not used for an expense', () async {

@@ -57,7 +57,7 @@ class ScopeFilter extends Notifier<Scope?> {
   @override
   Scope? build() {
     final v = ref.watch(prefsProvider).getString(_key);
-    return Scope.values.where((s) => s.name == v).firstOrNull;
+    return userScopes.where((s) => s.name == v).firstOrNull;
   }
 
   Future<void> set(Scope? scope) async {

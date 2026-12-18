@@ -88,7 +88,8 @@ Future<TransactionsCompanion?> inboxToEntry(
     scope: switch (item.scope?.toLowerCase()) {
       'household' => Scope.household,
       'personal' => Scope.personal,
-      'other' => Scope.other,
+      // The retired third scope (Shortcuts made before): yours.
+      'other' => Scope.personal,
       _ => null,
     },
     type: switch (item.type?.toLowerCase()) {

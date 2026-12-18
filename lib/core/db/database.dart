@@ -69,15 +69,10 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('CREATE INDEX IF NOT EXISTS tx_to_account ON transactions (to_account_id)');
         await customStatement('CREATE INDEX IF NOT EXISTS tx_split ON transactions (split_group)');
       }
-      // Each category belongs to one scope now; same columns, new shape.
-      if (from < 7) {
-        try {
-          await restructureCategories(this);
-        } on Object {
-          // Rolled back whole; tried again at launch. Opening the app
-          // matters more.
-        }
-      }
+      if (from < 7) await customStatement('CREATE INDEX IF NOT EXISTS tx_category ON transactions (category_id)');
+      // v7: two scopes and the starter lists. Same columns, new shape; the
+      // move itself runs at launch (restructureCategories), after a
+      // labelled backup, never inside the schema upgrade.
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');

@@ -10,6 +10,7 @@ import 'package:juno/core/fx.dart';
 import 'package:juno/core/money.dart';
 import 'package:juno/features/import/csv_import.dart';
 import 'package:juno/features/insights/analytics.dart';
+import 'support/starter_keys.dart';
 
 void main() {
   test('FX formatting and conversion', () {
@@ -124,7 +125,7 @@ void main() {
     expect(m.category, 2);
     expect(m.dateFormat, 'MMMM d, yyyy');
     Category cat(String name) => Category(
-      id: seedId('cat:$name'),
+      id: seedId('cat:${starterKey(name)}'),
       createdAt: DateTime.utc(2026),
       updatedAt: DateTime.utc(2026),
       dirty: false,
@@ -143,7 +144,7 @@ void main() {
       memory: {},
       categories: [cat('Groceries'), cat('Transportation')],
     );
-    expect(rows.map((r) => r.categoryId), [seedId('cat:Groceries'), seedId('cat:Transportation')]);
+    expect(rows.map((r) => r.categoryId), [seedId('cat:h:Groceries'), seedId('cat:p:Transportation')]);
     expect(rows.first.day, '2026-10-01');
     expect(rows.first.cents, -5420);
   });

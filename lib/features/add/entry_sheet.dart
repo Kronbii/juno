@@ -742,7 +742,7 @@ class ScopeToggle extends StatelessWidget {
     spacing: JSpace.sm,
     runSpacing: JSpace.sm,
     children: [
-      for (final s in Scope.values) ...[
+      for (final s in userScopes) ...[
         JChip(
           label: s.label,
           selected: s == value,

@@ -119,10 +119,10 @@ class ScopeLens extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scope = ref.watch(scopeFilterProvider);
-    final options = <Scope?>[null, ...Scope.values];
+    final options = <Scope?>[null, ...userScopes];
     return JChipBar(
-      labels: ['All', for (final s in Scope.values) s.label],
-      accents: [JAccent.brand, for (final s in Scope.values) s.accent],
+      labels: ['All', for (final s in userScopes) s.label],
+      accents: [JAccent.brand, for (final s in userScopes) s.accent],
       selectedIndex: options.indexOf(scope),
       onSelected: (i) => ref.read(scopeFilterProvider.notifier).set(options[i]),
     );

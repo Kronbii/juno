@@ -309,33 +309,38 @@ String dedupeHash(String day, int cents, String description, int occurrence, {St
   return sha1.convert(utf8.encode('$account|$day|$cents|$norm|$occurrence')).toString().substring(0, 20);
 }
 
-/// Built-in keyword → category-name hints for first-time imports, before
-/// Juno has learned anything from your own history.
+/// Built-in keyword → category-name hints for first-time imports and
+/// offline Back Tap filing, before Juno has learned anything from your own
+/// history. Names are the starter lists' (see `starterCategories`); a name
+/// both scopes have (Groceries, Subscriptions, Other) resolves to the
+/// entry's own scope first. Matched at the start of a word (see
+/// [hintMatches]), so "rent" never fires on "parents".
 const keywordHints = <String, String>{
-  'uber eats': 'Food & Outings',
-  'deliveroo': 'Food & Outings',
-  'doordash': 'Food & Outings',
-  'talabat': 'Food & Outings',
-  'toters': 'Food & Outings',
-  'restaurant': 'Food & Outings',
-  'pizza': 'Food & Outings',
-  'burger': 'Food & Outings',
-  'mcdonald': 'Food & Outings',
-  'kfc': 'Food & Outings',
-  'starbucks': 'Food & Outings',
-  'coffee': 'Food & Outings',
-  'cafe': 'Food & Outings',
-  'lunch': 'Food & Outings',
-  'dinner': 'Food & Outings',
+  'uber eats': 'Outings',
+  'deliveroo': 'Outings',
+  'talabat': 'Outings',
+  'toters': 'Outings',
+  'restaurant': 'Outings',
+  'pizza': 'Outings',
+  'burger': 'Outings',
+  'mcdonald': 'Outings',
+  'kfc': 'Outings',
+  'starbucks': 'Outings',
+  'coffee': 'Outings',
+  'cafe': 'Outings',
+  'lunch': 'Outings',
+  'dinner': 'Outings',
+  'drinks': 'Outings',
+  'cinema': 'Outings',
   'uber': 'Transportation',
-  'lyft': 'Transportation',
   'bolt': 'Transportation',
   'taxi': 'Transportation',
+  'service': 'Transportation',
   'parking': 'Transportation',
-  'shell': 'Transportation',
-  'total': 'Transportation',
   'fuel': 'Transportation',
+  'benzine': 'Transportation',
   'gas station': 'Transportation',
+  'moto': 'Transportation',
   'netflix': 'Subscriptions',
   'spotify': 'Subscriptions',
   'apple.com': 'Subscriptions',
@@ -346,37 +351,37 @@ const keywordHints = <String, String>{
   'chatgpt': 'Subscriptions',
   'anthropic': 'Subscriptions',
   'github': 'Subscriptions',
-  'amazon': 'Clothes & Accessories',
-  'aliexpress': 'Clothes & Accessories',
-  'shein': 'Clothes & Accessories',
-  'clothes': 'Clothes & Accessories',
-  'course': 'Learning & Tech',
-  'udemy': 'Learning & Tech',
-  'coursera': 'Learning & Tech',
-  'pharmacy': 'Personal Care',
-  'clinic': 'Personal Care',
-  'doctor': 'Personal Care',
-  'haircut': 'Personal Care',
-  'barber': 'Personal Care',
-  'gym': 'Personal Care',
-  'ikea': 'Groceries',
+  'shahid': 'Subscriptions',
+  'amazon': 'Shopping',
+  'aliexpress': 'Shopping',
+  'shein': 'Shopping',
+  'clothes': 'Shopping',
+  'shoes': 'Shopping',
   'supermarket': 'Groceries',
   'grocery': 'Groceries',
-  'market': 'Groceries',
+  'groceries': 'Groceries',
   'carrefour': 'Groceries',
   'spinneys': 'Groceries',
-  'walmart': 'Groceries',
-  'costco': 'Groceries',
   'electric': 'Electricity',
   'generator': 'Electricity',
   'edl': 'Electricity',
-  'water': 'Utilities',
   'internet': 'Internet',
+  'fibre': 'Internet',
+  'fiber': 'Internet',
+  'ogero': 'Internet',
+  'plumber': 'Maintenance',
+  'electrician': 'Maintenance',
+  'repair': 'Maintenance',
+  'maintenance': 'Maintenance',
   'rent': 'Rent',
   'salary': 'Salary',
   'payroll': 'Salary',
   'refund': 'Refunds',
 };
+
+/// Whether hint [key] appears in [text] (lowercase) at the start of a word.
+bool hintMatches(String text, String key) =>
+    RegExp('(^|[^\\p{L}\\p{N}])${RegExp.escape(key)}', unicode: true).hasMatch(text);
 
 /// Builds review rows from a table and a mapping.
 List<ImportRow> buildRows({
@@ -480,7 +485,7 @@ String? suggestCategory(
   if (best != null) return best;
 
   // Longest keyword wins so "uber eats" beats "uber".
-  final keys = keywordHints.keys.where(d.contains).toList()..sort((a, b) => b.length.compareTo(a.length));
+  final keys = keywordHints.keys.where((k) => hintMatches(d, k)).toList()..sort((a, b) => b.length.compareTo(a.length));
   for (final k in keys) {
     final cat = byName[keywordHints[k]!.toLowerCase()];
     if (cat != null && cat.kind == wantKind) return cat.id;

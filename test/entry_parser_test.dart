@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/seed.dart';
 import 'package:juno/features/smart/entry_parser.dart';
+import 'support/starter_keys.dart';
 
 /// Juno's starter categories, each in its scope.
 final cats = [
@@ -22,7 +23,7 @@ final cats = [
 ];
 
 /// By starter key: "household:Subscriptions" is the household one.
-String id(String key) => seedId('cat:$key');
+String id(String key) => seedId('cat:${starterKey(key)}');
 
 // Thursday 1 Oct 2026.
 final now = DateTime(2026, 10, 1, 14);
@@ -35,7 +36,8 @@ void main() {
     final e = p('12 groceries spinneys');
     expect(e.amountCents, 1200);
     expect(e.currency, isNull);
-    expect(e.categoryId, id('Groceries'));
+    // Both scopes have Groceries; with no scope said, the first one (yours).
+    expect(e.categoryId, id('p:Groceries'));
     expect(e.note, 'Spinneys');
     expect(e.day, isNull);
   });
@@ -77,7 +79,7 @@ void main() {
     final e = p('2 days ago 18 groceries');
     expect(e.amountCents, 1800);
     expect(e.day, '2026-09-29');
-    expect(e.categoryId, id('Groceries'));
+    expect(e.categoryId, id('p:Groceries'));
   });
 
   test('weekday means the last one before today', () {
@@ -93,12 +95,13 @@ void main() {
 
   test('keyword hints when nothing else matches', () {
     expect(p('15.99 netflix').categoryId, id('Subscriptions'));
-    expect(p('30 uber eats').categoryId, id('Food & Outings'));
+    expect(p('30 uber eats').categoryId, id('Outings'));
     expect(p('LBP 150000 generator').categoryId, id('Electricity'));
   });
 
   test('a typo keeps its first letter: "grocries" is Groceries, "eats" is not Dates', () {
-    expect(p('18 grocries').categoryId, id('Groceries'));
+    expect(p('18 grocries').categoryId, id('p:Groceries'));
+    expect(p('18 grocries', prefer: Scope.household).categoryId, id('h:Groceries'));
     expect(p('18 tranportation').categoryId, id('Transportation'));
     expect(p('12 eats').categoryId, isNull);
   });
@@ -129,7 +132,8 @@ void main() {
     // Even when the text says otherwise: the category decides.
     expect(p('600 rent personal').scope, Scope.household);
     expect(p('20 dates').scope, Scope.personal);
-    expect(p('5 other').scope, Scope.other);
+    expect(p('5 other').scope, Scope.personal);
+    expect(p('5 other', prefer: Scope.household).categoryId, id('h:Other'));
   });
 
   test('two scopes\' "Subscriptions": the scope said, else the one preferred, picks', () {

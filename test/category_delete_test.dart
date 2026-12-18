@@ -11,10 +11,10 @@ import 'support/harness.dart';
 
 void main() {
   // Personal, personal, household.
-  final coffee = seedId('cat:Dates');
-  final dining = seedId('cat:Food & Outings');
-  final groceries = seedId('cat:Groceries');
-  final clothes = seedId('cat:Clothes & Accessories');
+  final coffee = seedId('cat:p:Dates');
+  final dining = seedId('cat:p:Outings');
+  final groceries = seedId('cat:h:Groceries');
+  final clothes = seedId('cat:p:Shopping');
 
   Future<AppDatabase> fresh() async {
     final db = AppDatabase.memory(NativeDatabase.memory());
@@ -86,9 +86,9 @@ void main() {
     expect(live.where((b) => b.categoryId == dining).single.limitCents, 36000);
     expect(live.where((b) => b.categoryId == coffee), isEmpty);
 
-    await l.deleteCategory(groceries, intoId: seedId('cat:Utilities'));
+    await l.deleteCategory(groceries, intoId: seedId('cat:h:Electricity'));
     final after = await (db.select(db.budgets)..where((b) => b.deletedAt.isNull())).get();
-    expect(after.where((b) => b.categoryId == seedId('cat:Utilities')).single.limitCents, 50000);
+    expect(after.where((b) => b.categoryId == seedId('cat:h:Electricity')).single.limitCents, 50000);
   });
 
   test('an entry another device logged in the deleted category before syncing follows it', () async {
@@ -137,12 +137,12 @@ void main() {
     final confirm = find.widgetWithText(InkWell, 'Delete and move history');
     expect(tester.widget<InkWell>(confirm.first).onTap, isNull, reason: 'nothing happens until a target is chosen');
     expect(find.text('Rent'), findsNothing, reason: 'a household category is no home for personal spending');
-    await tester.tap(find.text('Food & Outings').last);
+    await tester.tap(find.text('Outings').last);
     await h.settle(1);
     await tester.tap(find.text('Delete and move history'));
     await h.settle();
     expect(await count(h.db, "SELECT COUNT(*) n FROM transactions WHERE category_id = '$dining'"), 1);
-    expect(find.textContaining('moved to Food & Outings'), findsOneWidget);
+    expect(find.textContaining('moved to Outings'), findsOneWidget);
     expect(find.text('Dates'), findsNothing);
     expect(tester.takeException(), isNull);
     await h.dispose();

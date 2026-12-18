@@ -102,25 +102,31 @@ class StarterCategory {
   String get id => seedId('cat:$key');
 }
 
-/// Spending categories per scope, then income (which has no scope). Order
-/// is the starting sort order.
+/// Spending categories per scope (the lists the owner chose in December
+/// 2026), then income, which has no scope. Order is the starting sort
+/// order. Every scope ends in its own "Other", so nothing ever has to be
+/// filed in another scope's catch-all or left without a category.
 const starterCategories = [
-  StarterCategory('Transportation', 'Transportation', 'car', 2, scope: Scope.personal),
-  StarterCategory('Dates', 'Dates', 'heart', 4, scope: Scope.personal),
-  StarterCategory('Food & Outings', 'Food & Outings', 'dining', 1, scope: Scope.personal),
-  StarterCategory('Subscriptions', 'Subscriptions', 'repeat', 7, scope: Scope.personal),
-  StarterCategory('Clothes & Accessories', 'Clothes & Accessories', 'bag', 0, scope: Scope.personal),
-  StarterCategory('Learning & Tech', 'Learning & Tech', 'laptop', 6, scope: Scope.personal),
-  StarterCategory('Personal Care', 'Personal Care', 'beauty', 5, scope: Scope.personal),
-  StarterCategory('Rent', 'Rent', 'home', 6, scope: Scope.household),
-  StarterCategory('Electricity', 'Electricity', 'bolt', 3, scope: Scope.household),
-  StarterCategory('Utilities', 'Utilities', 'water', 0, scope: Scope.household),
-  StarterCategory('Groceries', 'Groceries', 'cart', 2, scope: Scope.household),
-  StarterCategory('household:Subscriptions', 'Subscriptions', 'repeat', 7, scope: Scope.household),
-  StarterCategory('Internet', 'Internet', 'wifi', 5, scope: Scope.household),
-  StarterCategory('Other', 'Other', 'dots', 6, scope: Scope.other),
+  StarterCategory('p:Outings', 'Outings', 'dining', 1, scope: Scope.personal),
+  StarterCategory('p:Dates', 'Dates', 'heart', 4, scope: Scope.personal),
+  StarterCategory('p:Groceries', 'Groceries', 'cart', 2, scope: Scope.personal),
+  StarterCategory('p:Shopping', 'Shopping', 'bag', 0, scope: Scope.personal),
+  StarterCategory('p:Transportation', 'Transportation', 'car', 3, scope: Scope.personal),
+  StarterCategory('p:Subscriptions', 'Subscriptions', 'repeat', 7, scope: Scope.personal),
+  StarterCategory('p:Other', 'Other', 'dots', 6, scope: Scope.personal),
+  StarterCategory('h:Electricity', 'Electricity', 'bolt', 3, scope: Scope.household),
+  StarterCategory('h:Maintenance', 'Maintenance', 'tools', 5, scope: Scope.household),
+  StarterCategory('h:Rent', 'Rent', 'home', 6, scope: Scope.household),
+  StarterCategory('h:Groceries', 'Groceries', 'cart', 2, scope: Scope.household),
+  StarterCategory('h:Internet', 'Internet', 'wifi', 0, scope: Scope.household),
+  StarterCategory('h:Subscriptions', 'Subscriptions', 'repeat', 7, scope: Scope.household),
+  StarterCategory('h:Other', 'Other', 'dots', 4, scope: Scope.household),
   StarterCategory('Salary', 'Salary', 'briefcase', 5, scope: Scope.personal, kind: CategoryKind.income),
   StarterCategory('Freelance', 'Freelance', 'laptop', 2, scope: Scope.personal, kind: CategoryKind.income),
   StarterCategory('Refunds', 'Refunds', 'undo', 0, scope: Scope.personal, kind: CategoryKind.income),
   StarterCategory('Other income', 'Other income', 'plus', 3, scope: Scope.personal, kind: CategoryKind.income),
 ];
+
+/// The starter that is [scope]'s catch-all.
+StarterCategory otherStarter(Scope scope) =>
+    starterCategories.firstWhere((s) => s.kind == CategoryKind.expense && s.scope == scope && s.name == 'Other');

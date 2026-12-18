@@ -152,17 +152,17 @@ void main() {
             scope: Scope.personal,
             amountCents: 1000,
             accountId: seedId('acct:cash'),
-            categoryId: Value(seedId('cat:Dates')),
+            categoryId: Value(seedId('cat:p:Dates')),
             frequency: Frequency.monthly,
             anchorDate: Day.today(),
             nextDue: Day.today(),
           ),
         );
-        await l.upsertBudget(BudgetsCompanion.insert(categoryId: Value(seedId('cat:Dates')), limitCents: 5000));
+        await l.upsertBudget(BudgetsCompanion.insert(categoryId: Value(seedId('cat:p:Dates')), limitCents: 5000));
         await (db.update(db.accounts)..where((a) => a.id.equals(seedId('acct:cash')))).write(
           const AccountsCompanion(archived: Value(true)),
         );
-        await (db.update(db.categories)..where((c) => c.id.equals(seedId('cat:Dates')))).write(
+        await (db.update(db.categories)..where((c) => c.id.equals(seedId('cat:p:Dates')))).write(
           const CategoriesCompanion(archived: Value(true)),
         );
       },
@@ -212,7 +212,7 @@ void main() {
     await h.settle();
     final t = (await tester.runAsync(() => h.ledger.transactions(const TxQuery())))!.single;
     expect(t.amountCents, 1200);
-    expect(t.categoryId, seedId('cat:Food & Outings'));
+    expect(t.categoryId, seedId('cat:p:Outings'));
     expect(t.scope, Scope.personal);
     expect(t.note, 'Coffee Kalei');
     await h.dispose();
@@ -227,7 +227,7 @@ void main() {
     await tester.tap(find.textContaining(r'Log $600.00').first);
     await h.settle();
     final t = (await tester.runAsync(() => h.ledger.transactions(const TxQuery())))!.single;
-    expect(t.categoryId, seedId('cat:Rent'));
+    expect(t.categoryId, seedId('cat:h:Rent'));
     expect(t.scope, Scope.household);
     await h.dispose();
   });

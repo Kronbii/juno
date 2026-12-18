@@ -3,6 +3,7 @@ import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/ledger.dart';
 import 'package:juno/core/fx.dart';
 import 'package:juno/core/money.dart';
+import 'package:juno/core/providers.dart' show categoryLabels;
 import 'package:juno/features/insights/analytics.dart';
 import 'package:juno/features/plan/recurrence.dart';
 import 'package:juno/features/smart/advisor.dart';
@@ -97,7 +98,7 @@ class AssistantTools {
   static const _to = {'type': 'string', 'description': 'Last day, YYYY-MM-DD. Default: today.'};
   static const _scope = {
     'type': 'string',
-    'enum': ['personal', 'household', 'other'],
+    'enum': ['personal', 'household'],
     'description': 'Only one scope: personal, household or other. Omit for all.',
   };
 
@@ -274,7 +275,6 @@ class AssistantTools {
       'savings_rate': s.savingsRate == null ? null : (s.savingsRate! * 100).round(),
       if (scope == null) 'personal_spent': _usd(s.byScope[Scope.personal]!),
       if (scope == null) 'household_spent': _usd(s.byScope[Scope.household]!),
-      if (scope == null && s.byScope[Scope.other]! > 0) 'other_spent': _usd(s.byScope[Scope.other]!),
       'entries': s.count,
       'top_categories': [
         for (final e in s.rankedCategories.take(8))
@@ -305,7 +305,8 @@ class AssistantTools {
     }
     final months = byMonth.keys.toList()..sort();
     return {
-      'categories': [for (final id in ids) cats[id]!.name],
+      // A name both scopes have says which ("Groceries · Household").
+      'categories': [for (final id in ids) categoryLabels(cats.values)[id] ?? cats[id]!.name],
       'from': from,
       'to': to,
       'spent': _usd(total),

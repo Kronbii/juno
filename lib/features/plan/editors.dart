@@ -210,7 +210,7 @@ class _BudgetFormState extends ConsumerState<_BudgetForm> {
         JField(
           label: 'Applies to',
           child: JSegmentBar<String>(
-            segments: {'both': 'All', for (final s in Scope.values) s.name: s.label},
+            segments: {'both': 'All', for (final s in userScopes) s.name: s.label},
             selected: _scope?.name ?? 'both',
             accentOf: (k) => Scope.values.where((s) => s.name == k).firstOrNull?.accent ?? JAccent.brand,
             onChanged: (k) => setState(() {

@@ -2,7 +2,7 @@ import 'package:clock/clock.dart';
 import 'package:juno/core/db/database.dart';
 import 'package:juno/core/deeplink/quick_add.dart' show fuzzyMatch;
 import 'package:juno/core/money.dart';
-import 'package:juno/features/import/csv_import.dart' show keywordHints;
+import 'package:juno/features/import/csv_import.dart' show hintMatches, keywordHints;
 
 /// What a line of free text means as an entry. Every field is optional;
 /// the add sheet fills in what was understood and leaves the rest.
@@ -182,7 +182,7 @@ ParsedEntry parseEntry(
   }
   // 3. Built-in hints ("taxi" → Transportation, "netflix" → Subscriptions).
   if (categoryId == null) {
-    final keys = keywordHints.keys.where((k) => ' $phrase '.contains(' $k ') || phrase.contains(k)).toList()
+    final keys = keywordHints.keys.where((k) => hintMatches(phrase, k)).toList()
       ..sort((a, b) => b.length.compareTo(a.length));
     for (final k in keys) {
       final name = keywordHints[k]!;

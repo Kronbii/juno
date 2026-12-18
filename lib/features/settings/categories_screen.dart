@@ -26,7 +26,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
     final spending = _kind == CategoryKind.expense;
     // Spending is grouped by scope, each a list of its own; income has none.
     final groups = spending
-        ? [for (final s in Scope.values) (s, list.where((k) => k.scope == s).toList())]
+        ? [for (final s in userScopes) (s, list.where((k) => k.scope == s).toList())]
         : [(null, list)];
 
     void reorder(Scope? scope, int from, int to) {
@@ -65,7 +65,7 @@ class _CategoriesScreenState extends ConsumerState<CategoriesScreen> {
             SliverToBoxAdapter(
               child: JSectionLabel(
                 scope.label,
-                top: scope == Scope.values.first ? JSpace.sm : JSpace.xl,
+                top: scope == userScopes.first ? JSpace.sm : JSpace.xl,
                 trailing: JIconButton(
                   icon: Icons.add_rounded,
                   tooltip: 'New ${scope.label.toLowerCase()} category',

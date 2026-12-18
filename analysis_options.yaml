@@ -3,6 +3,8 @@ include: package:very_good_analysis/analysis_options.yaml
 analyzer:
   exclude:
     - "**/*.g.dart"
+    # Local, gitignored checks against copies of real data.
+    - "test/_local/**"
   errors:
     # The app is not a published library; docs live where they explain intent.
     public_member_api_docs: ignore

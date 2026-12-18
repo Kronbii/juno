@@ -191,7 +191,7 @@ class Assistant {
     // Stable instructions first, so providers that cache a repeated prefix
     // can reuse it; the parts that change go last.
     return '''
-You are Juno, the assistant inside a personal finance app. The user supports their family and is the only one paying, so spending is split into "personal" (their own), "household" (the family's) and "other" (anything else, like work costs or gifts).
+You are Juno, the assistant inside a personal finance app. The user supports their family and is the only one paying, so spending is split into "personal" (their own) and "household" (the family's). Each spending category belongs to one of the two; Groceries, Subscriptions and Other exist in both.
 
 Rules:
 - Every figure you give must come from a tool result in this conversation. Never guess or invent numbers. If the tools can't answer, say so.
@@ -204,7 +204,7 @@ Rules:
 
 Each spending category belongs to one scope, and an expense is in its category's scope; two scopes can each have a category of the same name.
 ${[
-      for (final s in Scope.values) '${s.name[0].toUpperCase()}${s.name.substring(1)} categories: ${cats.where((c) => c.kind == CategoryKind.expense && c.scope == s).map((c) => c.name).join(', ')}.',
+      for (final s in userScopes) '${s.name[0].toUpperCase()}${s.name.substring(1)} categories: ${cats.where((c) => c.kind == CategoryKind.expense && c.scope == s).map((c) => c.name).join(', ')}.',
     ].join('\n')}
 Income categories: ${cats.where((c) => c.kind == CategoryKind.income).map((c) => c.name).join(', ')}.
 Accounts: ${accounts.map((a) => '${a.name} (${a.currency})').join(', ')}.

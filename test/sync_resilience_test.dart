@@ -3,7 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juno/core/db/database.dart';
@@ -67,14 +67,16 @@ void main() {
       await SyncCore(phone, remote).run();
       await materializeRecurring(laptop, now: DateTime(2026, 12, 15, 12));
       // The phone moves the bill to the 25th: a real edit, newer.
-      await (phone.update(phone.recurringRules)).write(
-        RecurringRulesCompanion(
-          nextDue: const Value('2026-12-25'),
-          anchorDate: const Value('2026-12-25'),
-          updatedAt: Value(DateTime.now().toUtc().add(const Duration(seconds: 5))),
-          dirty: const Value(true),
-        ),
-      );
+      await phone
+          .update(phone.recurringRules)
+          .write(
+            RecurringRulesCompanion(
+              nextDue: const Value('2026-12-25'),
+              anchorDate: const Value('2026-12-25'),
+              updatedAt: Value(DateTime.now().toUtc().add(const Duration(seconds: 5))),
+              dirty: const Value(true),
+            ),
+          );
       await SyncCore(phone, remote).run();
       await SyncCore(laptop, remote).run();
       expect(await _nextDue(laptop), '2026-12-25');
@@ -132,7 +134,7 @@ void main() {
       expect(core.failures, greaterThan(0));
       expect(core.firstError, isA<TimeoutException>());
       final waiting = await db
-          .customSelect("SELECT COUNT(*) AS n FROM transactions WHERE dirty = 1 AND amount_cents = 1200")
+          .customSelect('SELECT COUNT(*) AS n FROM transactions WHERE dirty = 1 AND amount_cents = 1200')
           .getSingle();
       expect(waiting.read<int>('n'), 1, reason: 'nothing is marked pushed when the push timed out');
 
