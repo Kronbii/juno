@@ -1,3 +1,11 @@
 #!/usr/bin/env bash
 # Refuse to push what CI would reject. Skip once with: git push --no-verify
-exec "$(git rev-parse --show-toplevel)/scripts/check.sh"
+#
+# Git hands its hooks GIT_DIR, which in a worktree is an absolute path, and
+# sometimes GIT_WORK_TREE and GIT_INDEX_FILE. Flutter's own git calls (on the
+# Flutter SDK's repository) would then read this repository instead and stop
+# with "Flutter SDK is not available", so clear them before the checks.
+top="$(git rev-parse --show-toplevel)"
+# shellcheck disable=SC2046 # one variable name per word
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE $(git rev-parse --local-env-vars)
+exec "$top/scripts/check.sh"

@@ -3,6 +3,9 @@
 # Run before pushing; the pre-push hook (.githooks/pre-push) does it for you.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Started from a git hook or alias, git's GIT_DIR (absolute in a worktree) would
+# send Flutter's own git calls to this repository instead of the SDK's.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 echo "› generated code is up to date"
 dart run build_runner build >/dev/null
