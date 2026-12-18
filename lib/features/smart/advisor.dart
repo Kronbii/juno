@@ -22,7 +22,11 @@ final monthPlanProvider = Provider<SpendPlan>((ref) {
   final now = clock.now();
   final lens = ref.watch(scopeFilterProvider);
   final txs = ref.watch(monthTxProvider(DateTime(today.year, today.month))).value ?? const <Transaction>[];
-  final rules = ref.watch(postingRulesProvider).where((r) => lens == null || r.scope == lens).toList();
+  // Income rules are no one scope's: a lens keeps them.
+  final rules = ref
+      .watch(postingRulesProvider)
+      .where((r) => lens == null || r.type != TxType.expense || r.scope == lens)
+      .toList();
   final history = ref.watch(usualHistoryProvider).value;
   return planMonth(
     monthTxs: txs,
@@ -98,18 +102,32 @@ SpendPlan planMonth({
   var income = 0;
   var spent = 0;
   var recurringSpent = 0;
+  // Entries dated later this month (rent logged ahead) haven't happened
+  // yet: they're committed, not spent. Counted as spent they also went into
+  // the pace, and the month-end estimate counted them twice.
+  var committed = 0;
+  var pendingIncome = 0;
   for (final t in monthTxs) {
-    if (t.type == TxType.income) income += t.usd;
+    final later = t.occurredOn.compareTo(todayStr) > 0;
+    if (t.type == TxType.income) {
+      if (later) {
+        pendingIncome += t.usd;
+      } else {
+        income += t.usd;
+      }
+    }
     if (t.type == TxType.expense) {
-      spent += t.usd;
-      if (t.recurringId != null) recurringSpent += t.usd;
+      if (later) {
+        committed += t.usd;
+      } else {
+        spent += t.usd;
+        if (t.recurringId != null) recurringSpent += t.usd;
+      }
     }
   }
 
   // Occurrences of live rules still to come this month (after today; today's
   // are posted on launch).
-  var committed = 0;
-  var pendingIncome = 0;
   var ratesMissing = false;
   for (final r in postingRules(rules, accounts)) {
     final usdAmount = Fx.tryToUsd(r.amountCents, accounts[r.accountId]?.currency ?? baseCurrency, rates);

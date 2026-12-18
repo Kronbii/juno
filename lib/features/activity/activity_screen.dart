@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:go_router/go_router.dart';
 import 'package:juno/core/category_style.dart';
 import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/ledger.dart';
@@ -36,7 +37,19 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
   String? _accountId;
   DateTimeRange? _range;
   String? _tag;
+  bool _uncategorised = false;
   int _limit = _page;
+  bool _readRoute = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Home's "entries without a category" opens /activity?filter=uncategorised.
+    if (_readRoute) return;
+    _readRoute = true;
+    final filter = GoRouterState.of(context).uri.queryParameters['filter'];
+    if (filter == 'uncategorised') _uncategorised = true;
+  }
 
   @override
   void dispose() {
@@ -55,9 +68,11 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     search: _term,
     tag: _tag,
     limit: _limit,
+    uncategorised: _uncategorised,
   );
 
-  bool get _filtered => _type != null || _categories.isNotEmpty || _accountId != null || _range != null || _tag != null;
+  bool get _filtered =>
+      _type != null || _categories.isNotEmpty || _accountId != null || _range != null || _tag != null || _uncategorised;
 
   Future<void> _pickRange() async {
     final now = clock.now();
@@ -89,55 +104,57 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
     final accounts = ref.watch(accountsProvider).value ?? const <Account>[];
     final tags = ref.watch(tagsProvider).value ?? const <(String, int)>[];
 
-    return JScreen(
-      eyebrow: '02 — Activity',
-      title: 'Every *dollar*, logged',
-      header: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const ScopeLens(),
-          const SizedBox(height: JSpace.md),
-          JSearchField(
-            hint: 'Search notes and merchants',
-            controller: _search,
-            onChanged: (v) {
-              _typing?.cancel();
-              _typing = Timer(const Duration(milliseconds: 250), () {
-                if (mounted) {
-                  setState(() {
-                    _term = v;
-                    _limit = _page;
-                  });
-                }
-              });
-            },
-          ),
-          const SizedBox(height: JSpace.md),
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                JChip(
-                  label: switch (_type) {
-                    null => 'Any type',
-                    TxType.expense => 'Expenses',
-                    TxType.income => 'Income',
-                    TxType.transfer => 'Transfers',
-                  },
-                  selected: _type != null,
-                  accent: _type == TxType.income ? JAccent.income : JAccent.brand,
-                  onTap: () => setState(() {
-                    const order = [null, TxType.expense, TxType.income, TxType.transfer];
-                    _type = order[(order.indexOf(_type) + 1) % order.length];
-                  }),
-                ),
-                const SizedBox(width: JSpace.sm),
-                JChip(
-                  label: _categories.isEmpty ? 'Categories' : '${_categories.length} categories',
-                  selected: _categories.isNotEmpty,
-                  onTap: _pickCategories,
-                ),
+    final filters = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        JSearchField(
+          hint: 'Search notes and merchants',
+          controller: _search,
+          onChanged: (v) {
+            _typing?.cancel();
+            _typing = Timer(const Duration(milliseconds: 250), () {
+              if (mounted) {
+                setState(() {
+                  _term = v;
+                  _limit = _page;
+                });
+              }
+            });
+          },
+        ),
+        const SizedBox(height: JSpace.md),
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              JChip(
+                label: switch (_type) {
+                  null => 'Any type',
+                  TxType.expense => 'Expenses',
+                  TxType.income => 'Income',
+                  TxType.transfer => 'Transfers',
+                },
+                selected: _type != null,
+                accent: _type == TxType.income ? JAccent.income : JAccent.brand,
+                onTap: () => setState(() {
+                  const order = [null, TxType.expense, TxType.income, TxType.transfer];
+                  _type = order[(order.indexOf(_type) + 1) % order.length];
+                }),
+              ),
+              const SizedBox(width: JSpace.sm),
+              JChip(
+                label: _categories.isEmpty ? 'Categories' : '${_categories.length} categories',
+                selected: _categories.isNotEmpty,
+                onTap: _pickCategories,
+              ),
+              const SizedBox(width: JSpace.sm),
+              JChip(
+                label: 'No category',
+                selected: _uncategorised,
+                onTap: () => setState(() => _uncategorised = !_uncategorised),
+              ),
+              if (accounts.length > 1) ...[
                 const SizedBox(width: JSpace.sm),
                 PopupMenuButton<String?>(
                   tooltip: 'Account',
@@ -154,56 +171,64 @@ class _ActivityScreenState extends ConsumerState<ActivityScreen> {
                     ),
                   ),
                 ),
+              ],
+              const SizedBox(width: JSpace.sm),
+              JChip(
+                label: _range == null
+                    ? 'Any date'
+                    : '${Day.short(Day.of(_range!.start))} – ${Day.short(Day.of(_range!.end))}',
+                selected: _range != null,
+                onTap: _pickRange,
+              ),
+              if (tags.isNotEmpty) ...[
                 const SizedBox(width: JSpace.sm),
-                JChip(
-                  label: _range == null
-                      ? 'Any date'
-                      : '${Day.short(Day.of(_range!.start))} – ${Day.short(Day.of(_range!.end))}',
-                  selected: _range != null,
-                  onTap: _pickRange,
-                ),
-                if (tags.isNotEmpty) ...[
-                  const SizedBox(width: JSpace.sm),
-                  PopupMenuButton<String>(
-                    tooltip: 'Tag',
-                    onSelected: (t) => setState(() => _tag = t.isEmpty ? null : t),
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(value: '', child: Text('Any tag')),
-                      for (final (t, n) in tags) PopupMenuItem(value: t, child: Text('${EntryTags.label(t)}  ·  $n')),
-                    ],
-                    child: IgnorePointer(
-                      child: JChip(
-                        label: _tag == null ? 'Tag' : EntryTags.label(_tag!),
-                        selected: _tag != null,
-                        onTap: () {},
-                      ),
+                PopupMenuButton<String>(
+                  tooltip: 'Tag',
+                  onSelected: (t) => setState(() => _tag = t.isEmpty ? null : t),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: '', child: Text('Any tag')),
+                    for (final (t, n) in tags) PopupMenuItem(value: t, child: Text('${EntryTags.label(t)}  ·  $n')),
+                  ],
+                  child: IgnorePointer(
+                    child: JChip(
+                      label: _tag == null ? 'Tag' : EntryTags.label(_tag!),
+                      selected: _tag != null,
+                      onTap: () {},
                     ),
                   ),
-                ],
-                if (_filtered) ...[
-                  const SizedBox(width: JSpace.sm),
-                  JButton(
-                    label: 'Clear',
-                    kind: JButtonKind.ghost,
-                    dense: true,
-                    onPressed: () => setState(() {
-                      _type = null;
-                      _categories = {};
-                      _accountId = null;
-                      _range = null;
-                      _tag = null;
-                      _search.clear();
-                      _typing?.cancel();
-                      _term = '';
-                    }),
-                  ),
-                ],
+                ),
               ],
-            ),
+              if (_filtered) ...[
+                const SizedBox(width: JSpace.sm),
+                JButton(
+                  label: 'Clear',
+                  kind: JButtonKind.ghost,
+                  dense: true,
+                  onPressed: () => setState(() {
+                    _type = null;
+                    _categories = {};
+                    _accountId = null;
+                    _range = null;
+                    _tag = null;
+                    _uncategorised = false;
+                    _search.clear();
+                    _typing?.cancel();
+                    _term = '';
+                  }),
+                ),
+              ],
+            ],
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: JSpace.md),
+      ],
+    );
+
+    return JScreen(
+      title: 'Activity',
+      header: const ScopeLens(),
       slivers: [
+        SliverToBoxAdapter(child: filters),
         if (txs == null)
           const SliverToBoxAdapter(child: SizedBox(height: 200))
         else if (txs.isEmpty)

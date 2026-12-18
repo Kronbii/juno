@@ -25,6 +25,7 @@ import 'package:juno/features/smart/receipt_parser.dart';
 /// Values to start a new entry with (from a deep link, a duplicate, …).
 class EntryPrefill {
   const EntryPrefill({
+    this.id,
     this.type,
     this.amountCents,
     this.categoryId,
@@ -34,6 +35,9 @@ class EntryPrefill {
     this.day,
   });
 
+  /// The id to save under: a Back Tap entry finished by hand keeps the id
+  /// it was logged with, so every device recognises it as done.
+  final String? id;
   final TxType? type;
   final int? amountCents;
   final String? categoryId;
@@ -94,7 +98,7 @@ class _EntrySheetState extends ConsumerState<EntrySheet> {
   final List<PendingFile> _pending = [];
 
   /// A new entry's id is fixed up front so receipts can point at it.
-  late final String _id = widget.edit?.id ?? newId();
+  late final String _id = widget.edit?.id ?? widget.prefill?.id ?? newId();
 
   bool _showAllCategories = false;
   List<String> _recent = const [];

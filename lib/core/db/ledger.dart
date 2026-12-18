@@ -60,6 +60,7 @@ class TxQuery {
     this.search,
     this.tag,
     this.limit,
+    this.uncategorised = false,
   });
 
   /// Inclusive `YYYY-MM-DD` bounds.
@@ -74,6 +75,9 @@ class TxQuery {
   /// A single normalised tag.
   final String? tag;
   final int? limit;
+
+  /// Only income and spending nobody has filed yet.
+  final bool uncategorised;
 
   TxQuery copyWith({
     String? from,
@@ -101,6 +105,7 @@ class TxQuery {
     search: search ?? this.search,
     tag: clearTag ? null : tag ?? this.tag,
     limit: limit ?? this.limit,
+    uncategorised: uncategorised,
   );
 
   @override
@@ -114,7 +119,8 @@ class TxQuery {
       other.accountId == accountId &&
       other.search == search &&
       other.tag == tag &&
-      other.limit == limit;
+      other.limit == limit &&
+      other.uncategorised == uncategorised;
 
   @override
   int get hashCode => Object.hash(
@@ -127,6 +133,7 @@ class TxQuery {
     search,
     tag,
     limit,
+    uncategorised,
   );
 
   static bool _setEq(Set<String>? a, Set<String>? b) =>
@@ -185,8 +192,11 @@ class Ledger {
     final parts = <Expression<bool>>[t.deletedAt.isNull()];
     if (f.from != null) parts.add(t.occurredOn.isBiggerOrEqualValue(f.from!));
     if (f.to != null) parts.add(t.occurredOn.isSmallerOrEqualValue(f.to!));
-    if (f.scope != null) parts.add(t.scope.equalsValue(f.scope));
+    // A scope narrows spending only: income and transfers are no one
+    // scope's, so a lens never hides the salary that pays for it.
+    if (f.scope != null) parts.add(t.type.equalsValue(TxType.expense).not() | t.scope.equalsValue(f.scope));
     if (f.type != null) parts.add(t.type.equalsValue(f.type));
+    if (f.uncategorised) parts.add(t.categoryId.isNull() & t.type.equalsValue(TxType.transfer).not());
     if (f.categoryIds != null && f.categoryIds!.isNotEmpty) parts.add(t.categoryId.isIn(f.categoryIds!));
     if (f.accountId != null) parts.add(t.accountId.equals(f.accountId!) | t.toAccountId.equals(f.accountId!));
     final s = f.search?.trim().toLowerCase();
@@ -978,7 +988,7 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
         final counts = <String, int>{};
         for (final r in rows) {
           for (final t in r.read<String>('tags').split(',')) {
-            if (t.isNotEmpty) counts[t] = (counts[t] ?? 0) + 1;
+            if (t.isNotEmpty && !EntryTags.isInternal(t)) counts[t] = (counts[t] ?? 0) + 1;
           }
         }
         return counts.entries.map((e) => (e.key, e.value)).toList()..sort((a, b) => b.$2.compareTo(a.$2));
