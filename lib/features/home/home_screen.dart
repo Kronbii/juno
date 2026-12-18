@@ -49,7 +49,8 @@ class HomeScreen extends ConsumerWidget {
     ];
 
     return JScreen(
-      title: '*${Day.monthYear(month).split(' ').first}* ${month.year}',
+      // Home is always this month: its name is enough (Insights browses).
+      title: '*${Day.monthYear(month).split(' ').first}*',
       actions: [
         // Shares the row with the title; long labels shrink, never overflow.
         if (!wide) const Flexible(child: SyncBadge(compact: true)),
@@ -447,7 +448,9 @@ class _UpcomingCard extends ConsumerWidget {
                         style: JType.bodyStrong.copyWith(color: c.ink),
                       ),
                     ),
-                    Flexible(
+                    const SizedBox(width: JSpace.sm),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 140),
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerRight,

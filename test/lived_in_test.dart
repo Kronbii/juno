@@ -300,7 +300,8 @@ void main() {
         }
         await h.go('/home');
         expect(
-          find.textContaining(Day.monthYear(at), findRichText: true),
+          // Home's title is this month's name.
+          find.textContaining(Day.monthYear(at).split(' ').first, findRichText: true),
           findsOneWidget,
           reason: 'Home shows ${Day.monthYear(at)}',
         );
@@ -341,13 +342,13 @@ void main() {
             ),
       );
       await h.go('/home');
-      expect(find.textContaining('October 2026', findRichText: true), findsOneWidget);
+      expect(find.textContaining('October', findRichText: true), findsOneWidget);
       // Midnight passes with the window open.
       now = DateTime(2026, 11, 1, 0, 3);
       await tester.pump(const Duration(minutes: 2));
       await h.settle();
       expect(
-        find.textContaining('November 2026', findRichText: true),
+        find.textContaining('November', findRichText: true),
         findsOneWidget,
         reason: 'Home rolled into the new month',
       );
