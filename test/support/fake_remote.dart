@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:juno/core/sync/sync_engine.dart';
 
 /// In-memory stand-in for the Supabase tables, with the same semantics as
@@ -8,6 +10,10 @@ class FakeRemote implements SyncRemote {
   final Map<String, Map<String, Map<String, dynamic>>> tables = {};
   var _clock = 0;
   bool down = false;
+
+  /// Requests never answer (a socket left half-open by sleep or a Wi-Fi
+  /// switch).
+  bool hang = false;
 
   /// Signed-in user; tests switch it to simulate another account.
   String? user = 'user-1';
@@ -33,6 +39,7 @@ class FakeRemote implements SyncRemote {
 
   @override
   Future<void> upsert(String table, List<Map<String, dynamic>> rows, {bool keepExisting = false}) async {
+    if (hang) await Completer<void>().future;
     if (down) throw Exception('network down');
     final t = tables.putIfAbsent(table, () => {});
     // Postgres now() is the transaction start: a whole batch shares one
@@ -56,6 +63,7 @@ class FakeRemote implements SyncRemote {
 
   @override
   Future<List<Map<String, dynamic>>> changedSince(String table, SyncCursor? cursor, int limit) async {
+    if (hang) await Completer<void>().future;
     if (down) throw Exception('network down');
     final rows =
         (tables[table]?.values ?? const <Map<String, dynamic>>[])

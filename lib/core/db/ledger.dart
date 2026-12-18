@@ -1138,6 +1138,17 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     return n;
   }
 
+  /// Entries waiting to reach the cloud: changed here and not pushed yet.
+  /// Seeded defaults don't count (they hold nothing of yours), and neither
+  /// do automatic bill postings (another device posts the same ones).
+  Stream<int> watchWaitingEntries() => db
+      .customSelect(
+        "SELECT COUNT(*) AS n FROM transactions WHERE dirty = 1 AND julianday(updated_at) >= julianday('2001-01-01')",
+        readsFrom: {db.transactions},
+      )
+      .watchSingle()
+      .map((r) => r.read<int>('n'));
+
   /// Wipes every local row (used by "Reset local data").
   Future<void> wipe() async {
     await db.transaction(() async {

@@ -292,6 +292,9 @@ final txTotalsProvider = StreamProvider.autoDispose.family<TxTotals, TxQuery>(
   (ref, q) => ref.watch(ledgerProvider).watchTotals(q),
 );
 
+/// Entries saved on this device that haven't reached the cloud yet.
+final waitingEntriesProvider = StreamProvider<int>((ref) => ref.watch(ledgerProvider).watchWaitingEntries());
+
 final entryHistoryProvider = StreamProvider.family<List<EntryHistoryData>, String>(
   (ref, id) => ref.watch(ledgerProvider).watchHistory(id),
 );
