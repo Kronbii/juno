@@ -3,7 +3,7 @@
 Each milestone ends with its work tested, committed and usable. A box is ticked only when the item is done and verified.
 
 ## v1: shipped
-Core tracking with the personal/household split, insights, budgets, goals, recurring entries, CSV/Excel/Notion import, Back Tap quick add, multiple currencies (LBP at 89,500), tags, receipts, net worth, reminders, Face ID, the widget source, and Supabase sync.
+Core tracking with the personal/household split, insights, budgets, goals, recurring entries, CSV/Excel/Notion import, Back Tap quick add, multiple currencies (LBP at 89,500), tags, receipts, net worth, reminders, Face ID, and Supabase sync. (The widget's Swift was written then too, but nothing builds it yet: see Milestone 2.)
 
 The audit fixes are also in:
 - **Sync:** server-side last-write-wins, keyset paging, seed and recurring timestamps, account binding, per-row isolation.
@@ -12,17 +12,23 @@ The audit fixes are also in:
 ## Milestone 1: finish hardening
 - [x] Fix every finding from the UI audit (each button, empty state and failure path).
 - [x] Keep the audit's probes as a permanent widget test that presses every button (`test/ui_flows_test.dart`).
-- [x] Run GitHub Actions CI on every push: analyze, unit, sync fuzz and reconciliation tests.
+- [x] Run GitHub Actions CI on every push to any branch and on pull requests: generated code, formatting, analyze, unit, sync fuzz and reconciliation tests, and the date tests again in Beirut and Auckland.
 - [ ] Golden screenshot tests in CI. Deferred: they need an injectable clock first, because the app reads the real date (greetings, "today", relative demo data), so baselines would change every day. Layout breakage is already caught by the every-screen sweeps at 320, 393 and 1440 px and at 160% text.
 
 ## Milestone 2: iPhone integrations
-The Dart side is built and tested. The native Swift needs one Xcode session on the Mac (docs/ios-setup.md).
-- [x] **Headless logging:** a native App Intent, "Log expense", that never opens the app. Shortcut, Back Tap, Siri and the Action Button all use it. The entry goes into a shared App Group queue, which Juno imports on its next launch or sync.
-- [x] **Siri phrases:** "Log 12 dollars groceries in Juno".
-- [x] **Interactive widget:** iOS 17 buttons for preset amounts and the top categories.
-- [x] **Lock Screen widgets:** accessory circular and rectangular sizes showing spent this month and budget left.
-- [x] **Control Center control** (iOS 18): one tap to log an expense.
+There is no Mac: GitHub Actions builds the app and the laptop installs it with xtool (docs/ios-setup.md). Only what the Runner target compiles ships.
+- [x] **Headless logging:** native App Intents (**Log purchase**, **Log expense**, **Log by sentence**), built into the app, that never open it. Shortcuts, Back Tap, Siri and the Action Button all use them. The entry waits in an inbox on the phone, which Juno imports the next time it opens or resumes.
+- [x] **Siri phrases:** "Log a purchase in Juno", "Log a *category* expense in Juno", "Tell Juno what I spent".
+- [ ] **Interactive widget:** iOS 17 buttons for preset amounts and the top categories. Not built yet: the Swift is in `ios/JunoWidget/`, but no Xcode target compiles it.
+- [ ] **Lock Screen widgets:** accessory circular and rectangular sizes showing spent this month and budget left. Not built yet, as above.
+- [ ] **Control Center control** (iOS 18): one tap to log an expense. Not built yet, as above.
 - [x] **Receipt scanning:** on-device text recognition prefills the total, the date and the merchant.
+
+## Delivery
+- [x] **Installed on plug-in:** the laptop service `juno-ios-refresh` installs each new iPhone build with xtool when the phone is plugged in, and renews the free 7-day signature.
+- [ ] **iPhone builds after CI passes:** `ios.yml` builds the commit CI tested on `main` (or any branch, run by hand), labelled with its commit, kept 90 days. Written; ticked after its first run on `main`.
+- [ ] **Safer renewals:** renew once an install is 3 days old, warn once a day from day 5 while the phone stays unplugged, back off and explain failed installs, keep the two previous builds for rolling back. Written and covered by `test/ios_refresh_test.dart`; ticked once the updated service has run on the laptop.
+- [ ] **Linux install:** `scripts/install-linux.sh` builds the desktop app, installs it to `~/.local/share/juno` (keeping the previous one) and writes the launcher entry. Written; ticked after its first real run.
 
 ## Milestone 3: smarter, on-device first
 - [x] **Quick-entry text:** "12 coffee kalei", "40k taxi yesterday" and "LBP 150000 generator" fill in the amount, currency, category, date and note.
