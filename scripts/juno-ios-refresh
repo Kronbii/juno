@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Keeps Juno alive on the iPhone: whenever the phone is plugged in, reinstall
+# it if the free-account signature is close to its 7-day expiry, or if the
+# newest GitHub build isn't the one on the phone. Runs as the systemd user
+# service juno-ios-refresh (scripts/juno-ios-refresh.service), installed at
+# ~/.local/bin/juno-ios-refresh.
+set -u
+
+DIR="${JUNO_IOS_DIR:-$HOME/.local/share/juno-ios}"
+IPA="$DIR/Juno.ipa"
+STAMP="$DIR/last-install"         # epoch seconds of the last good install
+RUNID="$DIR/run-id"               # GitHub run the cached IPA came from
+INSTALLED="$DIR/installed-run-id" # GitHub run of the build on the phone
+LOG="$DIR/last.log"
+REPO="Kronbii/juno"
+BRANCH_FILE="$DIR/branch"  # which branch's builds to install; main unless set (see juno-ios-use)
+DEVICES="$DIR/devices"   # optional: the UDIDs to install on, one per line (see pick_device)
+REFRESH_AFTER=$((5 * 24 * 3600))
+RECHECK=$((15 * 60))   # while plugged in, look for a newer build this often
+ICON="$HOME/.local/share/icons/hicolor/128x128/apps/juno.png"
+
+notify() { notify-send -a Juno -i "$ICON" "Juno on iPhone" "$1" 2>/dev/null || true; }
+
+# Downloads the newest successful iOS build, if it isn't the cached one.
+fetch_latest() {
+  command -v gh >/dev/null || return 0
+  local id tmp branch
+  branch=$(cat "$BRANCH_FILE" 2>/dev/null || echo main)
+  id=$(timeout 30 gh run list --repo "$REPO" --workflow ios.yml --branch "${branch:-main}" --status success \
+    --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null) || return 0
+  [ -n "$id" ] || return 0
+  if [ -f "$IPA" ] && [ "$id" = "$(cat "$RUNID" 2>/dev/null)" ]; then return 0; fi
+  tmp=$(mktemp -d)
+  if timeout 300 gh run download "$id" --repo "$REPO" -n Juno-ipa -D "$tmp" >/dev/null 2>&1 \
+    && [ -f "$tmp/Juno.ipa" ]; then
+    mv "$tmp/Juno.ipa" "$IPA"
+    echo "$id" >"$RUNID"
+  fi
+  rm -rf "$tmp"
+}
+
+# The cached build isn't the one on the phone. Decided from files, not from
+# whether this plug-in downloaded it: a failed install (phone locked) or a
+# build fetched by hand still gets installed.
+newer_build() {
+  [ -f "$IPA" ] && [ "$(cat "$RUNID" 2>/dev/null)" != "$(cat "$INSTALLED" 2>/dev/null)" ]
+}
+
+# Why to install now ("update" or "renew"), or nothing.
+install_reason() {
+  [ -f "$IPA" ] || return 0
+  if newer_build; then
+    echo update
+  elif [ $(($(date +%s) - $(cat "$STAMP" 2>/dev/null || echo 0))) -ge "$REFRESH_AFTER" ]; then
+    echo renew
+  fi
+}
+
+installed() {
+  date +%s >"$STAMP"
+  cp "$RUNID" "$INSTALLED" 2>/dev/null || rm -f "$INSTALLED"
+}
+
+# The device to install on. Without a devices file, the first connected iPhone: an iPad
+# (or anything else) plugged in is left alone, since picking the first device found used
+# to send the app to the iPad. With one, the first connected device it lists, by UDID
+# (idevice_id -l shows them; # starts a comment), which is how to add the iPad.
+pick_device() {
+  local u
+  for u in $(timeout 5 idevice_id -l 2>/dev/null); do
+    if [ -f "$DEVICES" ]; then
+      sed 's/#.*//; s/[[:space:]]//g' "$DEVICES" | grep -qxF "$u" && { echo "$u"; return 0; }
+    elif [ "$(timeout 5 ideviceinfo -u "$u" -k DeviceClass 2>/dev/null)" = iPhone ]; then
+      echo "$u"
+      return 0
+    fi
+  done
+  return 0
+}
+
+main() {
+  mkdir -p "$DIR"
+  local handled="" checked=0 udid reason   # handled: the device we already dealt with during this connection
+  while true; do
+    udid=$(pick_device)
+    if [ -z "$udid" ]; then
+      handled=""
+    elif [ "$udid" = "$handled" ] && [ $(($(date +%s) - checked)) -ge "$RECHECK" ]; then
+      handled=""   # still connected: go round again, which only installs if GitHub has something newer
+    fi
+    if [ -n "$udid" ] && [ "$udid" != "$handled" ]; then
+      checked=$(date +%s)
+      fetch_latest
+      reason=$(install_reason)
+      if [ ! -f "$IPA" ]; then
+        notify "No app build found to install."
+        handled="$udid"
+      elif [ -n "$reason" ]; then
+        if [ "$reason" = update ]; then notify "Phone connected, installing the new version…"
+        else notify "Phone connected, renewing Juno…"; fi
+        if timeout 900 xtool install --usb --udid "$udid" "$IPA" >"$LOG" 2>&1; then
+          installed
+          notify "Done. Juno is good for another 7 days."
+          handled="$udid"
+        else
+          notify "Couldn't install. Unlock the phone; retrying in a minute."
+          sleep 60
+          continue
+        fi
+      else
+        handled="$udid"
+      fi
+    fi
+    sleep 20
+  done
+}
+
+# Sourced by test/ios_refresh_test.dart for its functions; run as the service otherwise.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main; fi

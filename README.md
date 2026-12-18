@@ -59,6 +59,12 @@ open ios/Runner.xcworkspace     # set your Team under Signing, then Run on the d
 
 The `juno://` URL scheme is already registered in `ios/Runner/Info.plist`.
 
+Without a Mac, GitHub builds the app (`.github/workflows/ios.yml`) and the laptop installs it with xtool. `scripts/juno-ios-refresh` runs as the `juno-ios-refresh` user service (`scripts/juno-ios-refresh.service`). Whenever the phone is plugged in, it installs the newest build if that isn't the one on the phone, and renews the free 7-day signature every 5 days. `scripts/juno-ios-use <branch>` picks which branch's builds it installs. After changing the script, reinstall it:
+
+```sh
+install -m755 scripts/juno-ios-refresh ~/.local/bin/ && systemctl --user restart juno-ios-refresh
+```
+
 ## Layout
 
 ```
