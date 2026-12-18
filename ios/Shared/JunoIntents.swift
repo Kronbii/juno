@@ -149,9 +149,11 @@ struct LogPurchaseIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        JunoInbox.append(JunoInbox.entry(
+        let entry = JunoInbox.entry(
             amount: amount, currency: currency.rawValue, category: nil,
-            scope: scope.rawValue, type: "expense", note: note, text: nil))
+            scope: scope.rawValue, type: "expense", note: note, text: nil)
+        JunoInbox.append(entry)
+        await JunoUpload.send(entry)
         let money = currency == .lbp
             ? "LBP \(Int(amount).formatted())"
             : amount.formatted(.currency(code: "USD"))
@@ -198,9 +200,11 @@ struct LogExpenseIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        JunoInbox.append(JunoInbox.entry(
+        let entry = JunoInbox.entry(
             amount: amount, currency: currency.rawValue, category: category?.name,
-            scope: scope?.rawValue, type: "expense", note: note, text: nil))
+            scope: scope?.rawValue, type: "expense", note: note, text: nil)
+        JunoInbox.append(entry)
+        await JunoUpload.send(entry)
         let money = currency == .lbp
             ? "LBP \(Int(amount).formatted())"
             : amount.formatted(.currency(code: "USD"))
@@ -221,8 +225,10 @@ struct LogByTextIntent: AppIntent {
     var text: String
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        JunoInbox.append(JunoInbox.entry(
-            amount: nil, currency: nil, category: nil, scope: nil, type: nil, note: nil, text: text))
+        let entry = JunoInbox.entry(
+            amount: nil, currency: nil, category: nil, scope: nil, type: nil, note: nil, text: text)
+        JunoInbox.append(entry)
+        await JunoUpload.send(entry)
         return .result(dialog: "Got it — “\(text)” is in Juno.")
     }
 }
@@ -270,5 +276,57 @@ struct JunoShortcuts: AppShortcutsProvider {
             shortTitle: "Log by sentence",
             systemImageName: "text.bubble"
         )
+    }
+}
+
+// MARK: - Upload (server inbox)
+
+/// Sends an entry to Juno's server inbox (the `inbox` edge function), so the
+/// other devices get it on their next sync without this phone opening Juno.
+/// Juno writes `juno.upload` (a JSON string: url, anonKey, secret) into the
+/// App Group while it is signed in to sync (lib/core/sync/server_inbox.dart).
+/// Best effort: every failure is ignored. The entry is always in the local
+/// inbox too, and both copies carry the same id, so Juno never adds it twice.
+enum JunoUpload {
+    static let key = "juno.upload"
+
+    private struct Config: Decodable {
+        let url: String
+        let anonKey: String
+        let secret: String
+    }
+
+    static func send(_ item: [String: Any]) async {
+        guard let raw = UserDefaults(suiteName: junoAppGroup)?.string(forKey: key),
+              let data = raw.data(using: .utf8),
+              let config = try? JSONDecoder().decode(Config.self, from: data),
+              !config.secret.isEmpty
+        else { return }
+        var base = config.url
+        while base.hasSuffix("/") { base.removeLast() }
+        guard let endpoint = URL(string: base + "/functions/v1/inbox") else { return }
+
+        // data(withJSONObject:) raises an Objective-C exception, which Swift
+        // can't catch, for anything that isn't valid JSON: check first.
+        let body: [String: Any] = ["items": [item]]
+        guard JSONSerialization.isValidJSONObject(body),
+              let payload = try? JSONSerialization.data(withJSONObject: body)
+        else { return }
+
+        var request = URLRequest(url: endpoint, timeoutInterval: 6)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(config.anonKey, forHTTPHeaderField: "apikey")
+        request.setValue(config.secret, forHTTPHeaderField: "x-juno-device")
+        request.httpBody = payload
+
+        // The resource timeout caps the whole exchange at 6 seconds.
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 6
+        configuration.timeoutIntervalForResource = 6
+        configuration.waitsForConnectivity = false
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        _ = try? await session.data(for: request)
     }
 }
