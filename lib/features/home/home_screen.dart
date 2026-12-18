@@ -51,7 +51,8 @@ class HomeScreen extends ConsumerWidget {
     return JScreen(
       title: '*${Day.monthYear(month).split(' ').first}* ${month.year}',
       actions: [
-        if (!wide) const SyncBadge(compact: true),
+        // Shares the row with the title; long labels shrink, never overflow.
+        if (!wide) const Flexible(child: SyncBadge(compact: true)),
         JIconButton(
           icon: Icons.auto_awesome_outlined,
           tooltip: 'Ask Juno',
@@ -204,7 +205,14 @@ class _SplitCard extends ConsumerWidget {
                   children: [
                     Icon(scope.icon, size: 16, color: scope.color(c)),
                     const SizedBox(width: 6),
-                    Text(scope.label, style: JType.bodyStrong.copyWith(color: c.ink)),
+                    Flexible(
+                      child: Text(
+                        scope.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: JType.bodyStrong.copyWith(color: c.ink),
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 4),

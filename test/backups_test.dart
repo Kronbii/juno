@@ -93,7 +93,7 @@ RecurringRulesCompanion rent(int cents, {String? id}) => RecurringRulesCompanion
   scope: const Value(Scope.household),
   amountCents: Value(cents),
   accountId: Value(seedId('acct:checking')),
-  categoryId: Value(seedId('cat:Rent')),
+  categoryId: Value(seedId('cat:h:Rent')),
   frequency: const Value(Frequency.monthly),
   anchorDate: const Value('2026-10-01'),
   nextDue: const Value('2026-10-01'),
@@ -155,8 +155,8 @@ void main() {
   /// before the backup.
   Future<Map<String, String>> ledger() async {
     final ids = {
-      'rent': await ld.addTransaction(entry('rent', 145000, category: seedId('cat:Rent'))),
-      'groceries': await ld.addTransaction(entry('groceries', 5400, category: seedId('cat:Groceries'))),
+      'rent': await ld.addTransaction(entry('rent', 145000, category: seedId('cat:h:Rent'))),
+      'groceries': await ld.addTransaction(entry('groceries', 5400, category: seedId('cat:h:Groceries'))),
       'taxi': await ld.addTransaction(entry('taxi', 1200)),
       'gone': await ld.addTransaction(entry('deleted long ago', 999)),
     };
@@ -226,7 +226,7 @@ void main() {
     (
       'entries added after the backup',
       (ids) async {
-        await ld.addTransaction(entry('coffee', 450, category: seedId('cat:Coffee')));
+        await ld.addTransaction(entry('coffee', 450, category: seedId('cat:p:Outings')));
         await lp.addTransaction(entry('logged on the phone', 2500));
       },
     ),
@@ -235,7 +235,7 @@ void main() {
       (ids) async {
         final groceries = await (desk.select(
           desk.categories,
-        )..where((c) => c.id.equals(seedId('cat:Groceries')))).getSingle();
+        )..where((c) => c.id.equals(seedId('cat:h:Groceries')))).getSingle();
         await ld.upsertCategory(groceries.toCompanion(false).copyWith(name: const Value('Food')));
       },
     ),
@@ -247,7 +247,7 @@ void main() {
         await lp.addTransaction(entry('logged on the phone', 2500));
         final groceries = await (phone.select(
           phone.categories,
-        )..where((c) => c.id.equals(seedId('cat:Groceries')))).getSingle();
+        )..where((c) => c.id.equals(seedId('cat:h:Groceries')))).getSingle();
         await lp.upsertCategory(groceries.toCompanion(false).copyWith(name: const Value('Food')));
       },
     ),
@@ -426,18 +426,18 @@ void main() {
     final ids = await ledger();
     final backup = await backups.snapshot();
     await later();
-    await ld.deleteCategory(seedId('cat:Groceries'), intoId: seedId('cat:Shopping'));
+    await ld.deleteCategory(seedId('cat:h:Groceries'), intoId: seedId('cat:h:Other'));
     await syncBoth();
 
     await backups.replaceWith(backup);
 
     expect(
       await n(desk, 'SELECT COUNT(*) AS n FROM categories WHERE id = ? AND deleted_at IS NULL', [
-        seedId('cat:Groceries'),
+        seedId('cat:h:Groceries'),
       ]),
       1,
     );
-    expect(await desk.meta('category.merged.${seedId('cat:Groceries')}'), isNull);
+    expect(await desk.meta('category.merged.${seedId('cat:h:Groceries')}'), isNull);
     // Without that, the next sync moved the entries out again.
     expect(await ld.remapMergedCategories(), 0);
     await syncBoth();
@@ -445,7 +445,7 @@ void main() {
       expect(
         await n(db, 'SELECT COUNT(*) AS n FROM transactions WHERE id = ? AND category_id = ?', [
           ids['groceries']!,
-          seedId('cat:Groceries'),
+          seedId('cat:h:Groceries'),
         ]),
         1,
       );

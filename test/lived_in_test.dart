@@ -300,7 +300,7 @@ void main() {
         }
         await h.go('/home');
         expect(
-          find.textContaining(Day.monthYear(at).toUpperCase()),
+          find.textContaining(Day.monthYear(at), findRichText: true),
           findsOneWidget,
           reason: 'Home shows ${Day.monthYear(at)}',
         );
@@ -341,12 +341,16 @@ void main() {
             ),
       );
       await h.go('/home');
-      expect(find.textContaining('OCTOBER 2026'), findsOneWidget);
+      expect(find.textContaining('October 2026', findRichText: true), findsOneWidget);
       // Midnight passes with the window open.
       now = DateTime(2026, 11, 1, 0, 3);
       await tester.pump(const Duration(minutes: 2));
       await h.settle();
-      expect(find.textContaining('NOVEMBER 2026'), findsOneWidget, reason: 'Home rolled into the new month');
+      expect(
+        find.textContaining('November 2026', findRichText: true),
+        findsOneWidget,
+        reason: 'Home rolled into the new month',
+      );
       expect(
         await count(h, "SELECT COUNT(*) AS n FROM transactions WHERE note = 'Rent'"),
         1,

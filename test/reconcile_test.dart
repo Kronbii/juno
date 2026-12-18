@@ -27,7 +27,12 @@ void main() {
           final scopeSql = scope == null ? '1=1' : "scope = '${scope.name}'";
           final range = "occurred_on BETWEEN '$from' AND '$to' AND $scopeSql";
           expect(s.expense, await sqlSum(w.db, "type = 'expense' AND $range"), reason: 'expense $from $scope');
-          expect(s.income, await sqlSum(w.db, "type = 'income' AND $range"), reason: 'income $from $scope');
+          // A scope narrows spending only: income is no one scope's.
+          expect(
+            s.income,
+            await sqlSum(w.db, "type = 'income' AND occurred_on BETWEEN '$from' AND '$to'"),
+            reason: 'income $from $scope',
+          );
           // Internal consistency: parts add up to the whole.
           expect(s.byScope.values.fold(0, (a, b) => a + b), s.expense);
           expect(s.byCategory.values.fold(0, (a, b) => a + b), s.expense);

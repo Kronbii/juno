@@ -313,7 +313,8 @@ void main() {
           final r = await tools.run('summary', {'from': a, 'to': b, 'scope': ?scope});
           final s = scope == null ? '' : " AND scope = '$scope'";
           final spent = await sqlSum(db, "type = 'expense' AND occurred_on BETWEEN '$a' AND '$b'$s");
-          final income = await sqlSum(db, "type = 'income' AND occurred_on BETWEEN '$a' AND '$b'$s");
+          // A scope narrows spending only: income is no one scope's.
+          final income = await sqlSum(db, "type = 'income' AND occurred_on BETWEEN '$a' AND '$b'");
           expect(r['spent'], spent / 100, reason: 'tool spent $a $scope');
           expect(r['income'], income / 100);
           expect(r['net'], (income - spent) / 100);
