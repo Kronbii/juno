@@ -12,6 +12,7 @@ import 'package:juno/core/db/category_restructure.dart';
 import 'package:juno/core/db/database.dart';
 import 'package:juno/core/db/ledger.dart';
 import 'package:juno/core/db/seed.dart';
+import 'package:juno/core/dev_guard.dart';
 import 'package:juno/core/ios/intent_inbox.dart';
 import 'package:juno/core/money.dart';
 import 'package:juno/core/providers.dart';
@@ -492,7 +493,10 @@ String describeSyncError(Object? e, int failures) {
 }
 
 class SyncEngine extends Notifier<SyncStatus> {
-  static bool get configured => _url.isNotEmpty && _anonKey.isNotEmpty;
+  /// Sync is set up in this build. Debug builds never sync unless asked
+  /// (`--dart-define=JUNO_DEV_SYNC=true`): a `flutter run` must not touch the
+  /// real account (see dev_guard.dart).
+  static bool get configured => _url.isNotEmpty && _anonKey.isNotEmpty && syncAllowed;
 
   static Future<void> initialize() async {
     if (!configured) return;

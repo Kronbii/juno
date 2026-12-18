@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,16 +50,25 @@ void main() {
     await db.close();
   });
 
-  test('daily: no second snapshot within the window; keeps the newest 14', () async {
+  test('daily: no second snapshot within the window; keeps the newest 14 and the oldest of the week/month', () async {
     final db = AppDatabase.memory(NativeDatabase(File('${dir.path}/live2.sqlite')));
     final backups = Backups(db, dir: Directory('${dir.path}/b2')..createSync());
-    expect(await backups.snapshotIfDue(), isNotNull);
-    expect(await backups.snapshotIfDue(), isNull);
-    for (var i = 0; i < 16; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-      await backups.snapshot();
-    }
-    expect((await backups.list()).length, lessThanOrEqualTo(Backups.keep));
+    // Mid-week, mid-month, a few milliseconds apart: no week or month turns.
+    var t = DateTime(2026, 6, 10, 12);
+    final first = await withClock(Clock(() => t = t.add(const Duration(milliseconds: 5))), () async {
+      final first = await backups.snapshotIfDue();
+      expect(first, isNotNull);
+      expect(await backups.snapshotIfDue(), isNull);
+      for (var i = 0; i < 16; i++) {
+        await backups.snapshot();
+      }
+      return first;
+    });
+    // All taken today: the newest 14, plus the first (the oldest of this
+    // week and month, kept for the weeks and months to come).
+    final kept = await backups.list();
+    expect(kept.length, Backups.keep + 1);
+    expect(kept.last.file.path, first!.path);
     await db.close();
   });
 

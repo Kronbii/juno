@@ -2,8 +2,10 @@ import 'package:clock/clock.dart';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:juno/core/db/category_restructure.dart';
+import 'package:juno/core/db/db_location.dart';
 import 'package:juno/core/db/seed.dart';
 import 'package:juno/core/db/tables.dart';
+import 'package:juno/core/dev_guard.dart';
 
 export 'package:juno/core/db/tables.dart';
 
@@ -31,9 +33,16 @@ class AppDatabase extends _$AppDatabase {
   /// An in-memory database for tests.
   AppDatabase.memory(super.e);
 
-  static QueryExecutor _open() => driftDatabase(
-    name: const String.fromEnvironment('JUNO_DB', defaultValue: 'juno'),
-  );
+  /// The app's database: `juno` (debug builds: `juno-dev`, see [DevGuard]),
+  /// in app support on Linux and Documents on the iPhone (see
+  /// [resolveDatabaseDirectory]).
+  static QueryExecutor _open() {
+    final name = DevGuard.dbName;
+    return driftDatabase(
+      name: name,
+      native: DriftNativeOptions(databaseDirectory: () => resolveDatabaseDirectory(name)),
+    );
+  }
 
   @override
   int get schemaVersion => 7;

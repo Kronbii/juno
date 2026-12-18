@@ -812,7 +812,17 @@ SELECT LOWER(TRIM(CASE WHEN merchant <> '' THEN merchant ELSE note END)) AS k,
     var moved = 0;
     await db.transaction(() async {
       for (final m in merges) {
-        moved += await _moveCategoryRows(m.key.substring('category.merged.'.length), m.value);
+        final from = m.key.substring('category.merged.'.length);
+        // Brought back since (a restored backup, a revived starter): its
+        // entries are meant to be there; forget the merge.
+        final back = await (db.select(
+          db.categories,
+        )..where((c) => c.id.equals(from) & c.deletedAt.isNull())).getSingleOrNull();
+        if (back != null) {
+          await db.clearMeta(m.key);
+          continue;
+        }
+        moved += await _moveCategoryRows(from, m.value);
       }
     });
     if (moved > 0) _wrote();

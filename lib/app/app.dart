@@ -130,8 +130,15 @@ class _JunoAppState extends ConsumerState<JunoApp> with WidgetsBindingObserver {
   Future<void> _foregroundOnce() async {
     final db = ref.read(databaseProvider);
     final sync = ref.read(syncEngineProvider.notifier);
-    // Once; it takes a labelled backup first.
-    await _step('categories', () => restructureCategories(db));
+    // Once: two scopes and the new lists, after a labelled backup.
+    await _step('categories', () async {
+      if (!await needsRestructure(db)) return;
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) await Backups(db).snapshot(label: 'before-categories');
+      final r = await restructureCategories(db);
+      if (r != null && r.entriesMoved + r.categoriesRenamed + r.categoriesCreated > 0) {
+        showToast('Categories updated to your new lists. A backup from before is in Settings → Backups.');
+      }
+    });
     // Entries logged from Siri/Shortcuts/Back Tap while Juno was closed.
     await _step('inbox', () async {
       final imported = await IntentInbox.drain(db);
