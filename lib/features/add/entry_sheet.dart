@@ -101,7 +101,36 @@ class _EntrySheetState extends ConsumerState<EntrySheet> {
   late final String _id = widget.edit?.id ?? widget.prefill?.id ?? newId();
 
   bool _showAllCategories = false;
-  List<String> _recent = const [];
+
+  /// Type, account, tags, people and receipts, folded away until wanted.
+  /// Open from the start when the entry already uses any of them.
+  late bool _showMore =
+      (widget.edit?.type ?? widget.prefill?.type ?? TxType.expense) != TxType.expense ||
+      (widget.edit?.tags.isNotEmpty ?? false) ||
+      (widget.edit != null && widget.edit!.accountId != ref.read(accountsProvider).value?.firstOrNull?.id);
+
+  /// Something typed that closing the sheet would throw away.
+  bool get _dirty => !_editing && (_amount.isNotEmpty || _note.text.trim().isNotEmpty);
+
+  Future<void> _confirmDiscard() async {
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Discard this entry?'),
+        content: const Text('What you typed isn’t saved yet.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Keep editing')),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Discard')),
+        ],
+      ),
+    );
+    if ((discard ?? false) && mounted) {
+      _discarding = true;
+      Navigator.of(context).pop();
+    }
+  }
+
+  bool _discarding = false;
   final _focus = FocusNode();
 
   bool get _editing => widget.edit != null;
@@ -124,9 +153,6 @@ class _EntrySheetState extends ConsumerState<EntrySheet> {
     _toAccountId = e?.toAccountId;
     _note = TextEditingController(text: e?.note ?? p?.note ?? '');
     _tags = e == null ? [] : EntryTags.parse(e.tags);
-    ref.read(ledgerProvider).recentCategoryIds().then((r) {
-      if (mounted) setState(() => _recent = r);
-    });
     ref.read(ledgerProvider).merchantCategoryMemory().then((m) => _memory = m);
   }
 
@@ -470,195 +496,236 @@ class _EntrySheetState extends ConsumerState<EntrySheet> {
       focusNode: _focus,
       autofocus: true,
       onKeyEvent: _onKey,
-      child: Material(
-        color: c.bg,
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(JSpace.page, JSpace.md, JSpace.page, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(child: JEyebrow(_editing ? 'Edit entry' : 'New entry')),
-                          if (_editing && widget.edit!.type != TxType.transfer) ...[
-                            JIconButton(
-                              icon: Icons.call_split_rounded,
-                              tooltip: 'Split',
-                              size: 38,
-                              onPressed: () => showSplitSheet(context, widget.edit!),
-                            ),
-                            const SizedBox(width: JSpace.sm),
+      child: PopScope(
+        // A tap outside or a swipe down no longer throws away a half-typed
+        // entry: it asks first.
+        canPop: _discarding || !_dirty,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _confirmDiscard();
+        },
+        child: Material(
+          color: c.bg,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(JSpace.page, JSpace.md, JSpace.page, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(child: JEyebrow(_editing ? 'Edit entry' : 'New entry')),
+                            if (_editing && widget.edit!.type != TxType.transfer) ...[
+                              JIconButton(
+                                icon: Icons.call_split_rounded,
+                                tooltip: 'Split',
+                                size: 38,
+                                onPressed: () => showSplitSheet(context, widget.edit!),
+                              ),
+                              const SizedBox(width: JSpace.sm),
+                            ],
+                            if (_editing) ...[
+                              JIconButton(
+                                icon: Icons.history_rounded,
+                                tooltip: 'History',
+                                size: 38,
+                                onPressed: () => showEntryHistory(context, widget.edit!.id),
+                              ),
+                              const SizedBox(width: JSpace.sm),
+                            ],
+                            if (_editing)
+                              JIconButton(
+                                icon: Icons.delete_outline_rounded,
+                                tooltip: 'Delete',
+                                color: c.expense,
+                                size: 38,
+                                onPressed: _delete,
+                              ),
                           ],
-                          if (_editing) ...[
-                            JIconButton(
-                              icon: Icons.history_rounded,
-                              tooltip: 'History',
-                              size: 38,
-                              onPressed: () => showEntryHistory(context, widget.edit!.id),
+                        ),
+                        if (!_editing && _showMore) ...[
+                          const SizedBox(height: JSpace.md),
+                          TextField(
+                            controller: _quick,
+                            textInputAction: TextInputAction.done,
+                            style: JType.body.copyWith(fontSize: 15, color: c.ink),
+                            decoration: InputDecoration(
+                              hintText: 'Type it — “12 coffee kalei”, “40k taxi yesterday”',
+                              prefixIcon: Icon(Icons.auto_awesome_outlined, size: 17, color: c.inkFaint),
                             ),
-                            const SizedBox(width: JSpace.sm),
-                          ],
-                          if (_editing)
-                            JIconButton(
-                              icon: Icons.delete_outline_rounded,
-                              tooltip: 'Delete',
-                              color: c.expense,
-                              size: 38,
-                              onPressed: _delete,
-                            ),
+                            onChanged: _applyQuick,
+                            onSubmitted: (_) => _save(),
+                          ),
                         ],
-                      ),
-                      if (!_editing) ...[
+                        if (_showMore) const SizedBox(height: JSpace.md),
+                        if (_showMore)
+                          JSegmentBar<TxType>(
+                            segments: const {
+                              TxType.expense: 'Expense',
+                              TxType.income: 'Income',
+                              TxType.transfer: 'Transfer',
+                            },
+                            selected: _type,
+                            accentOf: (t) => switch (t) {
+                              TxType.expense => JAccent.expense,
+                              TxType.income => JAccent.income,
+                              TxType.transfer => JAccent.brand,
+                            },
+                            onChanged: (t) => setState(() {
+                              _type = t;
+                              final cat = ref.read(categoryMapProvider)[_categoryId];
+                              final wantKind = t == TxType.income ? CategoryKind.income : CategoryKind.expense;
+                              if (cat != null && cat.kind != wantKind) _categoryId = null;
+                            }),
+                          ),
+                        const SizedBox(height: JSpace.xl),
+                        // Tapping the amount takes the keyboard back from the
+                        // note (desktop has no keypad).
+                        GestureDetector(
+                          onTap: _focus.requestFocus,
+                          child: _AmountDisplay(
+                            amount: _amount,
+                            accent: typeAccent.of(c),
+                            currency: _currencyOf(_accountId),
+                            hint: _conversionHint(),
+                          ),
+                        ),
+                        const SizedBox(height: JSpace.lg),
+                        // Only spending is personal or household; income
+                        // belongs to no one scope.
+                        if (_type == TxType.expense)
+                          Center(
+                            child: ScopeToggle(
+                              value: _scope,
+                              onChanged: (s) => setState(() => _setScope(s)),
+                            ),
+                          ),
+                        const SizedBox(height: JSpace.xl),
+                        if (_type == TxType.transfer)
+                          _TransferAccounts(
+                            accounts: accounts,
+                            from: _accountId,
+                            to: _toAccountId,
+                            onFrom: (id) => setState(() => _accountId = id),
+                            onTo: (id) => setState(() => _toAccountId = id),
+                          )
+                        else
+                          _CategoryGrid(
+                            categories: categories
+                                .where(
+                                  (k) => _type == TxType.income
+                                      ? k.kind == CategoryKind.income
+                                      : k.kind == CategoryKind.expense && k.scope == _scope,
+                                )
+                                .toList(),
+                            // A fixed order, so every category stays where your
+                            // thumb expects it.
+                            recent: const [],
+                            selected: _categoryId,
+                            expanded: _showAllCategories,
+                            onExpand: () => setState(() => _showAllCategories = true),
+                            onSelected: (k) => setState(() {
+                              _categoryId = k.id;
+                              _categoryAuto = false;
+                            }),
+                          ),
+                        const SizedBox(height: JSpace.lg),
+                        Wrap(
+                          spacing: JSpace.sm,
+                          runSpacing: JSpace.sm,
+                          children: [
+                            _MetaChip(icon: Icons.calendar_today_outlined, label: Day.relative(_day), onTap: _pickDate),
+                            if (_type != TxType.transfer && (_showMore || accounts.length > 1))
+                              _AccountMenu(
+                                accounts: accounts,
+                                selected: _accountId,
+                                onSelected: (id) => setState(() => _accountId = id),
+                              ),
+                          ],
+                        ),
                         const SizedBox(height: JSpace.md),
                         TextField(
-                          controller: _quick,
-                          textInputAction: TextInputAction.done,
+                          controller: _note,
+                          textCapitalization: TextCapitalization.sentences,
                           style: JType.body.copyWith(fontSize: 15, color: c.ink),
-                          decoration: InputDecoration(
-                            hintText: 'Type it — “12 coffee kalei”, “40k taxi yesterday”',
-                            prefixIcon: Icon(Icons.auto_awesome_outlined, size: 17, color: c.inkFaint),
-                          ),
-                          onChanged: _applyQuick,
+                          decoration: const InputDecoration(hintText: 'Note — where, what, who'),
+                          onChanged: _suggestFromNote,
                           onSubmitted: (_) => _save(),
                         ),
-                      ],
-                      const SizedBox(height: JSpace.md),
-                      JSegmentBar<TxType>(
-                        segments: const {
-                          TxType.expense: 'Expense',
-                          TxType.income: 'Income',
-                          TxType.transfer: 'Transfer',
-                        },
-                        selected: _type,
-                        accentOf: (t) => switch (t) {
-                          TxType.expense => JAccent.expense,
-                          TxType.income => JAccent.income,
-                          TxType.transfer => JAccent.brand,
-                        },
-                        onChanged: (t) => setState(() {
-                          _type = t;
-                          final cat = ref.read(categoryMapProvider)[_categoryId];
-                          final wantKind = t == TxType.income ? CategoryKind.income : CategoryKind.expense;
-                          if (cat != null && cat.kind != wantKind) _categoryId = null;
-                        }),
-                      ),
-                      const SizedBox(height: JSpace.xl),
-                      _AmountDisplay(
-                        amount: _amount,
-                        accent: typeAccent.of(c),
-                        currency: _currencyOf(_accountId),
-                        hint: _conversionHint(),
-                      ),
-                      const SizedBox(height: JSpace.lg),
-                      if (_type != TxType.transfer)
-                        Center(
-                          child: ScopeToggle(
-                            value: _scope,
-                            onChanged: (s) => setState(() => _setScope(s)),
-                          ),
-                        ),
-                      const SizedBox(height: JSpace.xl),
-                      if (_type == TxType.transfer)
-                        _TransferAccounts(
-                          accounts: accounts,
-                          from: _accountId,
-                          to: _toAccountId,
-                          onFrom: (id) => setState(() => _accountId = id),
-                          onTo: (id) => setState(() => _toAccountId = id),
-                        )
-                      else
-                        _CategoryGrid(
-                          categories: categories
-                              .where(
-                                (k) => _type == TxType.income
-                                    ? k.kind == CategoryKind.income
-                                    : k.kind == CategoryKind.expense && k.scope == _scope,
-                              )
-                              .toList(),
-                          recent: _recent,
-                          selected: _categoryId,
-                          expanded: _showAllCategories,
-                          onExpand: () => setState(() => _showAllCategories = true),
-                          onSelected: (k) => setState(() {
-                            _categoryId = k.id;
-                            _categoryAuto = false;
-                          }),
-                        ),
-                      const SizedBox(height: JSpace.lg),
-                      Wrap(
-                        spacing: JSpace.sm,
-                        runSpacing: JSpace.sm,
-                        children: [
-                          _MetaChip(icon: Icons.calendar_today_outlined, label: Day.relative(_day), onTap: _pickDate),
-                          if (_type != TxType.transfer)
-                            _AccountMenu(
-                              accounts: accounts,
-                              selected: _accountId,
-                              onSelected: (id) => setState(() => _accountId = id),
+                        const SizedBox(height: JSpace.md),
+                        if (!_showMore)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: JButton(
+                              label: 'More: income, transfer, tags, receipt',
+                              kind: JButtonKind.ghost,
+                              dense: true,
+                              icon: Icons.expand_more_rounded,
+                              onPressed: () => setState(() => _showMore = true),
                             ),
+                          ),
+                        if (_showMore &&
+                            _type == TxType.expense &&
+                            (_scope != Scope.personal || _tags.any(EntryTags.isPerson))) ...[
+                          PeoplePicker(
+                            selected: _tags.where(EntryTags.isPerson).toList(),
+                            onChanged: (p) =>
+                                setState(() => _tags = [..._tags.where((t) => !EntryTags.isPerson(t)), ...p]),
+                          ),
+                          const SizedBox(height: JSpace.md),
                         ],
-                      ),
-                      const SizedBox(height: JSpace.md),
-                      TextField(
-                        controller: _note,
-                        textCapitalization: TextCapitalization.sentences,
-                        style: JType.body.copyWith(fontSize: 15, color: c.ink),
-                        decoration: const InputDecoration(hintText: 'Note — where, what, who'),
-                        onChanged: _suggestFromNote,
-                        onSubmitted: (_) => _save(),
-                      ),
-                      const SizedBox(height: JSpace.md),
-                      if (_type == TxType.expense && (_scope != Scope.personal || _tags.any(EntryTags.isPerson))) ...[
-                        PeoplePicker(
-                          selected: _tags.where(EntryTags.isPerson).toList(),
-                          onChanged: (p) =>
-                              setState(() => _tags = [..._tags.where((t) => !EntryTags.isPerson(t)), ...p]),
-                        ),
+                        if (_showMore) ...[
+                          TagEditor(
+                            tags: _tags.where((t) => !EntryTags.isPerson(t) && !EntryTags.isInternal(t)).toList(),
+                            input: _tagInput,
+                            onChanged: (t) => setState(
+                              () => _tags = [
+                                ...t,
+                                ..._tags.where((x) => EntryTags.isPerson(x) || EntryTags.isInternal(x)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: JSpace.md),
+                          ReceiptsStrip(
+                            transactionId: _editing ? _id : null,
+                            pending: _pending,
+                            onAdd: _addReceipt,
+                            onRemovePending: (f) => setState(() => _pending.remove(f)),
+                          ),
+                        ],
+                        const SizedBox(height: JSpace.lg),
+                      ],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(JSpace.page, 0, JSpace.page, JSpace.md),
+                  child: Column(
+                    children: [
+                      // Desktop types digits straight in.
+                      if (MediaQuery.sizeOf(context).width < JSize.wideBreakpoint) ...[
+                        _AmountPad(onKey: _key),
                         const SizedBox(height: JSpace.md),
                       ],
-                      TagEditor(
-                        tags: _tags.where((t) => !EntryTags.isPerson(t)).toList(),
-                        input: _tagInput,
-                        onChanged: (t) => setState(() => _tags = [...t, ..._tags.where(EntryTags.isPerson)]),
+                      JButton(
+                        label: !_hasAccount
+                            ? 'Add an account first (Settings → Accounts)'
+                            : _cents > 0
+                            ? '${_editing ? 'Save' : 'Log'} ${Fx.format(_cents, _currencyOf(_accountId))}'
+                            : 'Enter an amount',
+                        accent: typeAccent,
+                        expand: true,
+                        onPressed: _valid ? _save : null,
                       ),
-                      const SizedBox(height: JSpace.md),
-                      ReceiptsStrip(
-                        transactionId: _editing ? _id : null,
-                        pending: _pending,
-                        onAdd: _addReceipt,
-                        onRemovePending: (f) => setState(() => _pending.remove(f)),
-                      ),
-                      const SizedBox(height: JSpace.lg),
                     ],
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(JSpace.page, 0, JSpace.page, JSpace.md),
-                child: Column(
-                  children: [
-                    _AmountPad(onKey: _key),
-                    const SizedBox(height: JSpace.md),
-                    JButton(
-                      label: !_hasAccount
-                          ? 'Add an account first (Settings → Accounts)'
-                          : _cents > 0
-                          ? '${_editing ? 'Save' : 'Log'} ${Fx.format(_cents, _currencyOf(_accountId))}'
-                          : 'Enter an amount',
-                      accent: typeAccent,
-                      expand: true,
-                      onPressed: _valid ? _save : null,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

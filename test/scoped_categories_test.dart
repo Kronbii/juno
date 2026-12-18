@@ -220,7 +220,9 @@ void main() {
     await h.settle(1);
     expect(find.text('Rent'), findsOneWidget);
     expect(find.text('Dates'), findsNothing);
-    await tester.enterText(find.byType(TextField).first, '25');
+    // The keypad: the first text field is the note now.
+    await tester.tap(find.text('2').last);
+    await tester.tap(find.text('5').last);
     await h.settle(1);
     await tester.tap(find.textContaining(r'Log $25.00').first);
     await h.settle();

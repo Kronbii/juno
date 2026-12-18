@@ -206,6 +206,10 @@ void main() {
     final h = await boot(tester, demo: false);
     unawaitedFuture(showEntrySheet(h.ctx));
     await h.settle();
+    // The quick line, type, tags and people sit under "More".
+    await tester.ensureVisible(find.textContaining('More:'));
+    await tester.tap(find.textContaining('More:'));
+    await h.settle(1);
     await tester.enterText(find.byType(TextField).first, '12 coffee kalei');
     await h.settle(1);
     await tester.tap(find.textContaining(r'Log $12.00').first);
@@ -222,6 +226,10 @@ void main() {
     final h = await boot(tester, demo: false);
     unawaitedFuture(showEntrySheet(h.ctx));
     await h.settle();
+    // The quick line, type, tags and people sit under "More".
+    await tester.ensureVisible(find.textContaining('More:'));
+    await tester.tap(find.textContaining('More:'));
+    await h.settle(1);
     await tester.enterText(find.byType(TextField).first, '600 rent');
     await h.settle(1);
     await tester.tap(find.textContaining(r'Log $600.00').first);
@@ -415,6 +423,10 @@ void main() {
       ),
     );
     await h.settle();
+    final moreButton = find.textContaining('More:');
+    await tester.ensureVisible(moreButton);
+    await tester.tap(moreButton);
+    await h.settle(1);
     final person = find.text('Person');
     await tester.ensureVisible(person);
     await tester.tap(person);
