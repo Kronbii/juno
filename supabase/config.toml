@@ -419,3 +419,9 @@ enabled = true
 [functions.ai]
 enabled = true
 verify_jwt = true
+
+# Called by the iPhone's App Intents with a per-device upload secret
+# (x-juno-device), not a session, so the gateway must not demand a JWT.
+[functions.inbox]
+enabled = true
+verify_jwt = false
