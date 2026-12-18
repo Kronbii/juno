@@ -166,6 +166,11 @@ Set<String> _words(String s) => {
     if (w.length >= 3) w,
 };
 
+/// Local counter of AI answers that placed nothing, per entry. Versioned:
+/// older builds counted every failed request (offline, a relay error) as a
+/// try, and their counters stranded entries uncategorised for good.
+const filingTriesPrefix = 'quick.filing.v2.tries.';
+
 /// Files quick entries (Back Tap, Siri, Shortcuts, widgets) whose category
 /// nobody chose; run on open and resume.
 ///
@@ -243,7 +248,7 @@ Future<int> fileQuickEntries(
 
   var calls = 0;
   for (final t in toCheck) {
-    final triedKey = 'quick.filing.tries.${t.id}';
+    final triedKey = '$filingTriesPrefix${t.id}';
     final tries = int.tryParse(await db.meta(triedKey) ?? '') ?? 0;
     if (tries >= 2) continue;
     // Filed the same way by you since: no need to ask.

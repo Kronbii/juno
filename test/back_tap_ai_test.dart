@@ -266,8 +266,8 @@ void main() {
       expect(await categoryOf(taxi), seedId('cat:Transportation'));
       expect(sent, hasLength(3), reason: 'one attempt a run: no answer ends it');
       expect((await l.filings()).keys, unorderedEquals([coffee, taxi]));
-      expect(await db.meta('quick.filing.tries.$coffee'), isNull);
-      expect(await db.meta('quick.filing.tries.$taxi'), isNull);
+      expect(await db.meta('${filingTriesPrefix}$coffee'), isNull);
+      expect(await db.meta('${filingTriesPrefix}$taxi'), isNull);
 
       sent.clear();
       picks({
@@ -411,7 +411,7 @@ void main() {
       final id = await quick('mystery');
       Future<void> run(AiAssist a, {Duration timeout = const Duration(seconds: 8)}) async {
         expect(await fileQuickEntries(db, ledger: l, ai: a, timeout: timeout), 0);
-        expect(await db.meta('quick.filing.tries.$id'), isNull);
+        expect(await db.meta('${filingTriesPrefix}$id'), isNull);
         expect(await categoryOf(id), isNull);
       }
 

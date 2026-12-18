@@ -275,9 +275,15 @@ void main() {
       Map<String, Object> prefs,
       Future<http.Response> Function(http.Request) handler, {
       FakeCloud? cloud,
+      DateTime Function()? clock,
     }) async {
       SharedPreferences.setMockInitialValues(prefs);
-      return AiAssist(await SharedPreferences.getInstance(), client: MockClient(handler), cloud: cloud ?? FakeCloud());
+      return AiAssist(
+        await SharedPreferences.getInstance(),
+        client: MockClient(handler),
+        cloud: cloud ?? FakeCloud(),
+        clock: clock,
+      );
     }
 
     test('signed in with no key of your own: works through the relay, never sends a key', () async {
@@ -297,12 +303,17 @@ void main() {
       expect(sent['max_output'], 300);
     });
 
-    test("the relay's spend and cap are mirrored for display, and its cap stops calls", () async {
+    test("the relay's spend and cap are mirrored for display, and its cap pauses calls for an hour", () async {
       var calls = 0;
-      final ai = await cloudAi({}, (_) async {
-        calls++;
-        return calls == 1 ? relay('ok', spent: 1500000) : relay('', spent: 2000000, status: 429);
-      });
+      var now = DateTime(2026, 12, 18, 10);
+      final ai = await cloudAi(
+        {},
+        (_) async {
+          calls++;
+          return calls == 1 ? relay('ok', spent: 1500000) : relay('', spent: 2000000, status: 429);
+        },
+        clock: () => now,
+      );
       expect(await ai.summarize('a'), 'ok');
       expect(ai.spentMicros, 1500000);
       expect(ai.budgetCents, 200);
@@ -311,7 +322,30 @@ void main() {
       expect(await ai.summarize('b'), isNull);
       expect(ai.capped, isTrue);
       expect(await ai.summarize('c'), isNull);
-      expect(calls, 2, reason: 'nothing more is sent once the relay says the cap is reached');
+      expect(calls, 2, reason: 'nothing more is sent for an hour once the relay says the cap is reached');
+      expect(ai.lastError, startsWith('cap · HTTP 429'));
+      // A raised cap is found again: an hour later Juno asks once more.
+      now = now.add(const Duration(hours: 1, minutes: 1));
+      expect(await ai.summarize('d'), isNull);
+      expect(calls, 3);
+    });
+
+    test('a failing relay leaves its reason for Settings, and the next success clears it', () async {
+      var fail = true;
+      final ai = await cloudAi({}, (_) async {
+        if (!fail) return relay('ok');
+        return http.Response(
+          jsonEncode({
+            'error': {'code': 'insufficient_quota', 'status': 429},
+          }),
+          502,
+        );
+      });
+      expect(await ai.summarize('a'), isNull);
+      expect(ai.lastError, startsWith('insufficient_quota · HTTP 502 (provider 429)'));
+      fail = false;
+      expect(await ai.summarize('b'), 'ok');
+      expect(ai.lastError, isNull);
     });
 
     test('your own key takes precedence over the relay', () async {
