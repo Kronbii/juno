@@ -21,14 +21,23 @@ Future<Directory> resolveDatabaseDirectory(
   Future<Directory> Function()? support,
   Future<Directory> Function()? documents,
 }) async {
-  final docs = await (documents ?? getApplicationDocumentsDirectory)();
-  if (!(linux ?? Platform.isLinux)) return docs;
+  final lookUpDocuments = documents ?? getApplicationDocumentsDirectory;
+  if (!(linux ?? Platform.isLinux)) return lookUpDocuments();
+  // Only needed to find an old database: a desktop without a Documents
+  // folder just has nothing to move.
+  Directory? docs;
+  try {
+    docs = await lookUpDocuments();
+  } on Object {
+    docs = null;
+  }
   try {
     final target = await (support ?? getApplicationSupportDirectory)();
     await target.create(recursive: true);
-    return moveDatabase(name, from: docs, to: target);
+    return docs == null ? target : moveDatabase(name, from: docs, to: target);
   } on Object {
-    return docs;
+    if (docs != null) return docs;
+    rethrow;
   }
 }
 

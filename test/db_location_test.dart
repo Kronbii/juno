@@ -156,6 +156,17 @@ void main() {
       expect(at(docs, '').readAsStringSync(), 'db');
     });
 
+    test('a desktop with no Documents folder to look in: app support, nothing to move', () async {
+      final d = await resolveDatabaseDirectory(
+        'juno',
+        linux: true,
+        support: () async => support,
+        documents: () async => throw const FileSystemException('no XDG documents folder'),
+      );
+      expect(d.path, support.path);
+      expect(support.existsSync(), isTrue);
+    });
+
     test('a new install opens app support (made on the way)', () async {
       expect((await resolve()).path, support.path);
       expect(support.existsSync(), isTrue);
