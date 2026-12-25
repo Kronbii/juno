@@ -3,24 +3,24 @@ updates:
   - package-ecosystem: pub
     directory: /
     schedule:
-      interval: weekly
-      day: sunday
-      time: "09:00"
+      interval: cron
+      cronjob: "20 13 * * *"
       timezone: Asia/Beirut
-    open-pull-requests-limit: 3
-    groups:
-      # Small updates come together in one PR; each major update gets its own.
-      minor-and-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+    # Give a new release a week, so that a broken or hijacked one is noticed before it gets here.
+    cooldown:
+      default-days: 7
+    # Major versions need code changes, so they are done by hand.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: sunday
-      time: "09:00"
+      interval: cron
+      cronjob: "31 13 * * *"
       timezone: Asia/Beirut
-    open-pull-requests-limit: 3
-    groups:
-      # Small updates come together in one PR; each major update gets its own.
-      minor-and-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+    # Give a new release a week, so that a broken or hijacked one is noticed before it gets here.
+    cooldown:
+      default-days: 7
