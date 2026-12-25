@@ -49,7 +49,7 @@ dependencies:
   uuid: ^4.6.0
   crypto: ^3.0.7
   shared_preferences: ^2.5.5
-  flutter_timezone: ^5.1.0
+  flutter_timezone: ^5.1.1
   local_auth: ^3.0.2
   image_picker: ^1.2.3
   home_widget: ^0.10.0
