@@ -70,7 +70,7 @@ dev_dependencies:
   # activated in the `analysis_options.yaml` file located at the root of your
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
-  drift_dev: ^2.31.0
+  drift_dev: ^2.36.0
   build_runner: ^2.15.1
   very_good_analysis: ^10.1.0
   flutter_launcher_icons: ^0.14.4
