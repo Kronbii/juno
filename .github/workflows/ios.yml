@@ -46,7 +46,7 @@ jobs:
             echo "::error title=Sync secrets missing::These repository secrets are empty:$missing. Set them in Settings → Secrets and variables → Actions. Without them the app would be built with sync switched off."
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # After CI, the commit it tested, not whatever main points at by now.
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
