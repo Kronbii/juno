@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juno/core/db/database.dart';
+import 'package:juno/core/db/ledger.dart';
 import 'package:juno/core/db/seed.dart';
 import 'package:juno/core/sync/sync_engine.dart';
 import 'package:juno/features/plan/recurrence.dart';
@@ -143,6 +144,52 @@ void main() {
       await next.run();
       expect(next.failures, 0);
       expect(remote.tables['transactions']!.values.where((r) => r['amount_cents'] == 1200), hasLength(1));
+    });
+  });
+
+  // Sync writes with raw SQL, which drift's live queries don't notice by
+  // themselves: the badge kept saying "1 waiting to sync" long after the
+  // entry had gone up, and entries pulled from the phone stayed off screen.
+  group('screens follow what sync does', () {
+    TransactionsCompanion lunch() => TransactionsCompanion.insert(
+      type: TxType.expense,
+      scope: Scope.personal,
+      amountCents: 1200,
+      accountId: seedId('acct:checking'),
+      occurredOn: '2026-12-28',
+    );
+
+    test('"1 waiting to sync" goes away once the entry is up', () async {
+      final db = await _device();
+      final remote = FakeRemote();
+      final seen = <int>[];
+      final sub = Ledger(db).watchWaitingEntries().listen(seen.add);
+      addTearDown(sub.cancel);
+      await pumpEventQueue();
+      await Ledger(db).addTransaction(lunch());
+      await pumpEventQueue();
+      expect(seen.last, 1);
+      await SyncCore(db, remote).run();
+      await pumpEventQueue();
+      expect(remote.tables['transactions'], hasLength(1));
+      expect(seen.last, 0);
+    });
+
+    test('an entry from another device shows without touching anything', () async {
+      final remote = FakeRemote();
+      final phone = await _device();
+      final laptop = await _device();
+      await SyncCore(laptop, remote).run();
+      final seen = <int>[];
+      final sub = Ledger(laptop).watchTransactions(const TxQuery()).listen((t) => seen.add(t.length));
+      addTearDown(sub.cancel);
+      await pumpEventQueue();
+      expect(seen.last, 0);
+      await Ledger(phone).addTransaction(lunch());
+      await SyncCore(phone, remote).run();
+      await SyncCore(laptop, remote).run();
+      await pumpEventQueue();
+      expect(seen.last, 1);
     });
   });
 

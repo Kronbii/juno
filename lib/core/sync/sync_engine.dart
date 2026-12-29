@@ -206,6 +206,12 @@ class SyncCore {
 
   static const ownerKey = 'owner_uid';
 
+  /// Sync writes rows with raw SQL, which live queries don't see by
+  /// themselves. Without this the badge said "1 waiting to sync" long after
+  /// the entry was up, and pulled entries stayed off screen until something
+  /// else changed.
+  void _wrote(String table) => db.markTablesUpdated([_table(table)]);
+
   Future<void> run() async {
     final uid = remote.userId;
     if (uid == null) return;
@@ -269,7 +275,9 @@ class SyncCore {
       "AND julianday(updated_at) < julianday('2001-01-01')",
       [now, now, rule['id'], cutoff],
     );
-    repaired += (await db.customSelect('SELECT changes() AS n').getSingle()).read<int>('n');
+    final n = (await db.customSelect('SELECT changes() AS n').getSingle()).read<int>('n');
+    repaired += n;
+    if (n > 0) _wrote('transactions');
   }
 
   /// Splits whose original entry came back from a device that hadn't seen
@@ -303,6 +311,7 @@ class SyncCore {
         [rest, restBase, at.toIso8601String(), b.read<String>('id')],
       );
       repaired++;
+      _wrote('transactions');
     }
   }
 
@@ -375,6 +384,7 @@ class SyncCore {
           );
         }
       });
+      if (sent.isNotEmpty) _wrote(name);
       if (rows.length < _batch && failed.isEmpty) return;
       if (sent.isEmpty && rows.length < _batch) return;
     }
@@ -407,6 +417,7 @@ class SyncCore {
           }
         }
       });
+      _wrote(name);
       final last = rows.last;
       cursor = SyncCursor(SyncCursor.normalize(last['server_updated_at'] as String), last['id'] as String);
       await db.setMeta(key, cursor.toString());
