@@ -206,6 +206,17 @@ class AiAssist {
   static const lastErrorPref = 'ai.lastError';
   String? get lastError => prefs.getString(lastErrorPref);
 
+  /// What's wrong with the AI service itself, in words, or null. Being
+  /// offline, slow or at the monthly cap passes by itself; a refused key or
+  /// an empty account doesn't, and once went unseen for weeks.
+  String? get brokenBecause {
+    final e = lastError;
+    if (e == null || !e.contains('HTTP ') || e.contains('HTTP 429') && !e.contains('insufficient_quota')) return null;
+    if (e.startsWith('invalid_api_key')) return 'Its OpenAI key no longer works. It needs a new one.';
+    if (e.startsWith('insufficient_quota')) return 'The OpenAI account has no credit left.';
+    return 'Last request failed: $e';
+  }
+
   Future<void> _noteError(String reason) =>
       prefs.setString(lastErrorPref, '$reason · ${_clock().toIso8601String().substring(0, 16).replaceFirst('T', ' ')}');
 

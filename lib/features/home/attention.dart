@@ -12,6 +12,7 @@ import 'package:juno/core/providers.dart';
 import 'package:juno/core/sync/sync_engine.dart';
 import 'package:juno/core/ui/ui.dart';
 import 'package:juno/features/add/entry_sheet.dart';
+import 'package:juno/features/settings/ai_screen.dart' show aiAssistProvider;
 
 /// Back Tap entries waiting to be finished (no amount, no account…).
 final unfinishedInboxProvider = StreamProvider<List<InboxItem>>(
@@ -41,6 +42,7 @@ class AttentionCard extends ConsumerWidget {
     final sync = ref.watch(syncEngineProvider);
     final unfinished = ref.watch(unfinishedInboxProvider).value ?? const <InboxItem>[];
     final uncategorised = ref.watch(_uncategorisedProvider).value?.count ?? 0;
+    final aiProblem = ref.watch(aiAssistProvider).brokenBecause;
     final expiry = ref.watch(appExpiryProvider).value;
     final daysLeft = expiry?.difference(clock.now()).inHours.toDouble();
 
@@ -52,6 +54,14 @@ class AttentionCard extends ConsumerWidget {
           title: sync.phase == SyncPhase.signedOut ? 'Not signed in: nothing syncs' : 'Sync isn’t working',
           detail: sync.phase == SyncPhase.signedOut ? 'Sign in under Cloud sync.' : sync.message,
           onTap: () => context.go('/settings/sync'),
+        ),
+      if (aiProblem != null)
+        _Row(
+          icon: Icons.auto_awesome_outlined,
+          color: c.warn,
+          title: 'AI filing isn’t working',
+          detail: aiProblem,
+          onTap: () => context.go('/settings/ai'),
         ),
       if (daysLeft != null && daysLeft < 48)
         _Row(

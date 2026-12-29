@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -346,6 +347,31 @@ void main() {
       fail = false;
       expect(await ai.summarize('b'), 'ok');
       expect(ai.lastError, isNull);
+    });
+
+    test('a refused key or an empty account is called out; what passes by itself is not', () async {
+      Future<String?> after(String code, int status, int provider) async {
+        final ai = await cloudAi(
+          {},
+          (_) async => http.Response(
+            jsonEncode({
+              'error': {'code': code, 'status': provider},
+            }),
+            status,
+          ),
+        );
+        await ai.summarize('a');
+        return ai.brokenBecause;
+      }
+
+      expect(await after('invalid_api_key', 502, 401), contains('key no longer works'));
+      expect(await after('insufficient_quota', 502, 429), contains('no credit'));
+      expect(await after('model_not_found', 502, 404), contains('model_not_found'));
+      expect(await after('cap', 429, 429), isNull, reason: 'the monthly cap ends with the month');
+      final offline = await cloudAi({}, (_) async => throw const SocketException('Failed host lookup'));
+      await offline.summarize('a');
+      expect(offline.brokenBecause, isNull);
+      expect((await cloudAi({}, (_) async => relay('ok'))).brokenBecause, isNull);
     });
 
     test('your own key takes precedence over the relay', () async {

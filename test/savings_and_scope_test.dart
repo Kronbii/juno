@@ -193,6 +193,18 @@ void main() {
       await h.dispose();
     });
 
+    testWidgets('Home says when AI filing is broken, not only Settings', (tester) async {
+      final h = await boot(
+        tester,
+        demo: false,
+        prefs: {'ai.lastError': 'invalid_api_key · HTTP 502 (provider 401) · 2026-12-29 16:34'},
+      );
+      expect(find.text('AI filing isn’t working'), findsOneWidget);
+      expect(find.textContaining('needs a new one'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await h.dispose();
+    });
+
     testWidgets('closing a half-typed entry asks first; keeping it keeps it', (tester) async {
       final h = await boot(tester, demo: false);
       unawaited(showEntrySheet(h.ctx));
