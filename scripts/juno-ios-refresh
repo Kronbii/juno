@@ -107,7 +107,8 @@ fetch_latest() {
   if [ -f "$IPA" ] && [ "$id" = "$(cat "$RUNID" 2>/dev/null)" ]; then return 0; fi
   # Downloaded next to the IPA, so moving it into place is a rename, never half a file.
   tmp=$(mktemp -d "$DIR/.download.XXXXXX") || return 0
-  if timeout 300 gh run download "$id" --repo "$REPO" -n Juno-ipa -D "$tmp" >/dev/null 2>&1 \
+  # 15 minutes: on a busy connection the 27 MB took more than 5, and every try was cut off.
+  if timeout 900 gh run download "$id" --repo "$REPO" -n Juno-ipa -D "$tmp" >/dev/null 2>&1 \
     && [ -s "$tmp/Juno.ipa" ]; then
     keep_two "$IPA"
     keep_two "$RUNID"
