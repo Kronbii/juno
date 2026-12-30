@@ -52,7 +52,7 @@ dependencies:
   flutter_timezone: ^5.1.1
   local_auth: ^3.0.2
   image_picker: ^1.2.3
-  home_widget: ^0.10.0
+  home_widget: ^0.11.0
   excel: ^4.0.6
   flutter_local_notifications: ^19.0.0
   timezone: ^0.10.0
