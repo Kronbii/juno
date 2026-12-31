@@ -7,7 +7,7 @@
 #
 # Runs as the systemd user service juno-ios-refresh (scripts/juno-ios-refresh.service),
 # installed at ~/.local/bin/juno-ios-refresh. After changing this file:
-#   install -m755 scripts/juno-ios-refresh ~/.local/bin/ && systemctl --user restart juno-ios-refresh
+#   install -m755 scripts/juno-ios-refresh scripts/xtool-patient ~/.local/bin/ && systemctl --user restart juno-ios-refresh
 #
 # What it tells you (desktop notifications):
 #   - each install, and when it's done;
@@ -51,6 +51,9 @@ REFRESH_AFTER=$((3 * DAY)) # renew on any plug-in once the install is this old
 WARN_AFTER=$((5 * DAY))    # from then, warn once a day while the phone isn't plugged in
 RECHECK=$((15 * 60))   # while plugged in, look for a newer build this often
 POLL=20                # seconds between looks for the phone
+# Waits when the signing server says it's busy, which xtool alone doesn't.
+PATIENT="$(dirname "${BASH_SOURCE[0]}")/xtool-patient"
+[ -x "$PATIENT" ] || PATIENT=env
 ICON="$HOME/.local/share/icons/hicolor/128x128/apps/juno.png"
 
 notify() { notify-send -a Juno -i "$ICON" "Juno on iPhone" "$1" 2>/dev/null || true; }
@@ -159,7 +162,7 @@ install_error() {
   local lines line
   lines=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$LOG" 2>/dev/null | tr '\r' '\n' \
     | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
-    | grep -v -e '^$' -e '^\[[^]]*\]' -e '^Waiting for device' -e '^Installing to device')
+    | grep -v -e '^$' -e '^\[[^]]*\]' -e '^Waiting for device' -e '^Installing to device' -e '^signing server:')
   line=$(grep -m1 -i -E '^(error|fatal)\b' <<<"$lines")
   [ -n "$line" ] || line=$(head -n1 <<<"$lines")
   line=$(sed -E 's/^(error|fatal( error)?)\b:?[[:space:]]*//I' <<<"$line")
@@ -172,6 +175,9 @@ failure_notice() {
   local why
   if [ "$1" -eq 124 ]; then why="xtool was still going after 15 minutes"; else why=$(install_error); fi
   [ -n "$why" ] || why="xtool gave no reason (see $LOG)"
+  if grep -qE 'get_headers failed: HTTP 50[234]' "$LOG" 2>/dev/null; then
+    why="the signing server is overloaded"
+  fi
   local msg="Couldn't install: $why. Retrying while the phone stays plugged in."
   case "$why" in
     *[Ll]ock* | *[Pp]asscode* | *[Tt]rust* | *[Pp]air*) msg="$msg Unlock it, and tap Trust if it asks." ;;
@@ -256,7 +262,7 @@ main() {
           else notify "Phone connected, renewing Juno…"; fi
         fi
         [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
-        timeout 900 xtool install --usb --udid "$udid" "$IPA" >"$LOG" 2>&1
+        timeout 900 "$PATIENT" xtool install --usb --udid "$udid" "$IPA" >"$LOG" 2>&1
         status=$?
         if [ "$status" -eq 0 ]; then
           installed

@@ -2,6 +2,7 @@
 // when it's plugged in: when it (re)installs, how it backs off and what it says
 // when an install fails, the daily warning before the signature runs out, and
 // the files it keeps (state written whole, the two builds before the newest).
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -316,6 +317,54 @@ void main() {
         notice(banner, status: 124),
         "Couldn't install: xtool was still going after 15 minutes. Retrying while the phone stays plugged in.",
       );
+      expect(
+        notice(
+          '${banner}signing server: /v3/get_headers took 9 tries, HTTP 503\n'
+          'Error: POST https://ani.sidestore.io/v3/get_headers failed: HTTP 503. Details:\n{"result":"Busy"}\n',
+        ),
+        "Couldn't install: the signing server is overloaded. Retrying while the phone stays plugged in.",
+      );
+    });
+  });
+
+  group('xtool-patient, when the signing server is busy', () {
+    /// Runs xtool-patient against a server that is busy for its first [busy] answers.
+    /// The command it runs asks once, as xtool does, and prints what it got.
+    Future<(ProcessResult, List<String>)> ask({required int busy, String patience = '20', int exit = 0}) async {
+      final asked = <String>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((q) async {
+        asked.add('${q.method} ${q.uri.path} ${await utf8.decoder.bind(q).join()}');
+        q.response.statusCode = asked.length > busy ? 200 : 503;
+        q.response.headers.set('Retry-After', '1');
+        q.response.write(asked.length > busy ? 'signed' : 'Busy');
+        await q.response.close();
+      });
+      final r = await Process.run(
+        File('scripts/xtool-patient').absolute.path,
+        ['bash', '-c', 'curl -s -w " %{http_code}" -d hello "\$XTL_OMNISETTE_URL/v3/get_headers"; exit $exit'],
+        environment: {'XTL_OMNISETTE_URL': 'http://127.0.0.1:${server.port}', 'XTOOL_PATIENCE': patience},
+      );
+      return (r, asked);
+    }
+
+    test('asks again until it answers, with the same request', () async {
+      final (r, asked) = await ask(busy: 2);
+      expect(r.stdout, 'signed 200');
+      expect(asked, List.filled(3, 'POST /v3/get_headers hello'));
+      expect(r.stderr, isNot(contains('hello')), reason: 'requests hold sign-in details: never logged');
+    });
+
+    test('gives up in the end, and passes on the busy answer', () async {
+      final (r, asked) = await ask(busy: 99, patience: '3');
+      expect(r.stdout, 'Busy 503');
+      expect(asked.length, inInclusiveRange(2, 3));
+    });
+
+    test("keeps the command's exit status", () async {
+      final (r, _) = await ask(busy: 0, exit: 7);
+      expect(r.exitCode, 7);
     });
   });
 
