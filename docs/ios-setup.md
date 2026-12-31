@@ -11,7 +11,7 @@ There is no Mac and no paid Apple developer account. GitHub builds the app, and 
 
 What the service tells you, as desktop notifications:
 - when it installs, and "Done. Juno is good for another 7 days." when it's finished;
-- if an install fails, once, quoting xtool's error. It keeps retrying while the phone stays plugged in, after 1, 2, 5 and 10 minutes, then every 15 minutes. Unplugging and plugging in again retries at once. The phone is usually locked, or hasn't trusted the laptop yet;
+- if an install fails, once, quoting xtool's error. It keeps retrying while the phone stays plugged in, after 1, 2, 5 and 10 minutes, then every 15 minutes. Unplugging and plugging in again retries at once. The phone is usually locked, or hasn't trusted the laptop yet. "The signing server is overloaded" is `ani.sidestore.io`, the free public server xtool needs to sign: `scripts/xtool-patient` already asks it again for up to 45 seconds per request, so there is nothing to do but wait;
 - from 5 days after the last install, once a day while no iPhone is connected: how many days are left before Juno stops opening, "today" on the last day, and "Juno no longer opens until you plug in the phone" once it has run out.
 
 ## One-time setup on the laptop
@@ -20,7 +20,7 @@ What the service tells you, as desktop notifications:
 2. Install libimobiledevice and usbmuxd (they provide `idevice_id` and `ideviceinfo`), and sign in to GitHub with `gh auth login` so the service can download builds.
 3. Install the service:
    ```sh
-   install -m755 scripts/juno-ios-refresh scripts/juno-ios-use ~/.local/bin/
+   install -m755 scripts/juno-ios-refresh scripts/xtool-patient scripts/juno-ios-use ~/.local/bin/
    install -Dm644 scripts/juno-ios-refresh.service ~/.config/systemd/user/juno-ios-refresh.service
    systemctl --user daemon-reload
    systemctl --user enable --now juno-ios-refresh
@@ -39,7 +39,7 @@ After the first install, iOS won't open an app signed with a free account until 
 - Check that it's running with `systemctl --user status juno-ios-refresh`. xtool's output from the last install attempt is in `~/.local/share/juno-ios/last.log` (the attempt before is `last.log.1`).
 - After changing `scripts/juno-ios-refresh`, reinstall it:
   ```sh
-  install -m755 scripts/juno-ios-refresh ~/.local/bin/ && systemctl --user restart juno-ios-refresh
+  install -m755 scripts/juno-ios-refresh scripts/xtool-patient ~/.local/bin/ && systemctl --user restart juno-ios-refresh
   ```
 
 ## Trying another branch

@@ -1,0 +1,98 @@
+#!/usr/bin/python3 -I
+"""Runs a command (xtool) with a patient go-between for Apple's signing helper.
+
+xtool signs in to Apple with data from ani.sidestore.io, a free public server. When it
+is overloaded it answers 503 "server busy, retry after 1 second", and an install asks it
+several times. xtool gives up at the first such answer, so installs keep failing. This
+listens on this computer only, passes each request on to the same server, and waits and
+asks again when it says it is busy.
+
+  xtool-patient xtool install --usb --udid ... Juno.ipa
+
+Only plain requests are passed on. Signing in from scratch uses a websocket: run plain
+xtool for that. Request bodies are never logged: they hold the sign-in's identifiers.
+"""
+import http.client
+import os
+import random
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+UPSTREAM = os.environ.get("XTL_OMNISETTE_URL") or "https://ani.sidestore.io"
+PATIENCE = float(os.environ.get("XTOOL_PATIENCE", "45"))  # seconds per request
+BUSY = {502, 503, 504}
+
+
+def ask(method, path, headers, body, timeout):
+    """One request to the server: (status, content type, body, seconds to wait or None)."""
+    url = urlsplit(UPSTREAM)
+    kind = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = kind(url.netloc, timeout=timeout)
+    try:
+        conn.request(method, url.path.rstrip("/") + path, body, headers)
+        r = conn.getresponse()
+        return r.status, r.getheader("Content-Type"), r.read(), r.getheader("Retry-After")
+    finally:
+        conn.close()
+
+
+def patiently(method, path, headers, body):
+    """Asks until the server really answers, or PATIENCE runs out (then: its last answer)."""
+    end = time.monotonic() + PATIENCE
+    tries, last = 0, (504, "text/plain", b"no answer from the signing server", None)
+    while True:
+        tries += 1
+        try:
+            last = ask(method, path, headers, body, max(1, min(15, end - time.monotonic())))
+        except (OSError, http.client.HTTPException) as e:
+            last = (504, "text/plain", type(e).__name__.encode(), None)
+        if last[0] not in BUSY:
+            break
+        # As long as it asks for, at least a second, and a little slower each time.
+        wait = float(last[3]) if (last[3] or "").isdigit() else 1.0
+        wait = max(wait, 1.0, min(4.0, tries * 0.5)) + random.random() / 2
+        if time.monotonic() + wait >= end:
+            break
+        time.sleep(wait)
+    return last, tries
+
+
+class Relay(BaseHTTPRequestHandler):
+    def relay(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        keep = {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "user-agent")}
+        (status, kind, data, _), tries = patiently(self.command, self.path, keep, body or None)
+        if tries > 1:
+            print(f"signing server: {self.path} took {tries} tries, HTTP {status}", file=sys.stderr, flush=True)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", kind or "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            pass  # xtool stopped waiting
+
+    do_GET = do_POST = relay
+
+    def log_message(self, *_):
+        pass
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit("usage: xtool-patient COMMAND...")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = dict(os.environ, XTL_OMNISETTE_URL=f"http://127.0.0.1:{server.server_port}")
+    code = subprocess.run(sys.argv[1:], env=env).returncode
+    sys.exit(code if code >= 0 else 128 - code)
+
+
+if __name__ == "__main__":
+    main()
