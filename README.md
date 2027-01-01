@@ -112,3 +112,5 @@ The look combines three earlier projects:
 - **Tayseer:** the warm dark palette, burgundy on near-black with cream ink.
 
 Chart colours are a categorical palette validated for colour-blind separation against both surfaces.
+
+Built by Rami Kronbi, engineer in Beirut — [ramikronbi.com](https://ramikronbi.com)
